@@ -49,6 +49,7 @@
   const createForm = document.getElementById('create-form');
   const createSlug = document.getElementById('create-slug');
   const createTitle = document.getElementById('create-title');
+  const createEventDate = document.getElementById('create-event-date');
   const createUrl = document.getElementById('create-url');
   const createMode = document.getElementById('create-mode');
   const createShowHome = document.getElementById('create-show-home');
@@ -64,13 +65,14 @@
   const linksEmpty = document.getElementById('links-empty');
   const linksList = document.getElementById('links-list');
 
-  // Edit modal
+  // Edit link modal
   const editModal = document.getElementById('edit-modal');
   const editForm = document.getElementById('edit-form');
   const editId = document.getElementById('edit-id');
   const editSlug = document.getElementById('edit-slug');
   const editSlugPreview = document.getElementById('edit-slug-preview');
   const editTitle = document.getElementById('edit-title');
+  const editEventDate = document.getElementById('edit-event-date');
   const editUrl = document.getElementById('edit-url');
   const editMode = document.getElementById('edit-mode');
   const editShowHome = document.getElementById('edit-show-home');
@@ -79,6 +81,19 @@
   const editSubmit = document.getElementById('edit-submit');
   const editClose = document.getElementById('edit-close');
   const editCancel = document.getElementById('edit-cancel');
+
+  // Edit folder metadata modal
+  const folderModal = document.getElementById('folder-modal');
+  const folderForm = document.getElementById('folder-form');
+  const folderIdInput = document.getElementById('folder-id');
+  const folderRawNameEl = document.getElementById('folder-raw-name');
+  const folderTitleInput = document.getElementById('folder-title');
+  const folderDateInput = document.getElementById('folder-event-date');
+  const folderDescInput = document.getElementById('folder-desc');
+  const folderError = document.getElementById('folder-error');
+  const folderSubmit = document.getElementById('folder-submit');
+  const folderClose = document.getElementById('folder-close');
+  const folderCancel = document.getElementById('folder-cancel');
 
   const toastEl = document.getElementById('toast');
   let toastTimer = null;
@@ -121,10 +136,14 @@
     el.classList.remove('hidden');
   }
 
-  function formatDate(isoDate) {
-    if (!isoDate) return '';
-    const date = new Date(isoDate);
-    if (Number.isNaN(date.getTime())) return isoDate;
+  function formatDate(rawDate) {
+    if (!rawDate) return '';
+    const str = String(rawDate).trim();
+    const ymd = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const date = ymd
+      ? new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 12, 0, 0)
+      : new Date(str);
+    if (Number.isNaN(date.getTime())) return str;
     return date.toLocaleDateString('pt-BR', {
       day: '2-digit',
       month: '2-digit',
@@ -311,7 +330,7 @@
 
       const titleEl = document.createElement('div');
       titleEl.className = 'link-title';
-      titleEl.textContent = sf.name;
+      titleEl.textContent = sf.effectiveTitle || sf.name;
       info.append(titleEl);
 
       const meta = document.createElement('div');
@@ -321,10 +340,15 @@
       const c = Number(sf.clicks) || 0;
       clicksBadge.textContent = c === 1 ? '1 clique' : `${c} cliques`;
       meta.append(clicksBadge);
-      if (sf.createdTime) {
+      if (sf.effectiveDate) {
         const d = document.createElement('span');
-        d.textContent = `Drive: ${formatDate(sf.createdTime)}`;
+        d.textContent = `Evento: ${formatDate(sf.effectiveDate)}`;
         meta.append(d);
+      }
+      if (sf.rawName && sf.rawName !== (sf.effectiveTitle || sf.name)) {
+        const rawSpan = document.createElement('span');
+        rawSpan.textContent = `Pasta: ${sf.rawName}`;
+        meta.append(rawSpan);
       }
       info.append(meta);
 
@@ -338,14 +362,22 @@
       copyBtn.addEventListener('click', () => copyToClipboard(fullUrl, copyBtn));
       actions.append(copyBtn);
 
+      const editMetaBtn = document.createElement('button');
+      editMetaBtn.type = 'button';
+      editMetaBtn.className = 'btn btn-ghost btn-sm';
+      editMetaBtn.textContent = 'Editar nome/data';
+      editMetaBtn.addEventListener('click', () => openFolderModal(sf));
+      actions.append(editMetaBtn);
+
       if (!sf.customSlug) {
         const customBtn = document.createElement('button');
         customBtn.type = 'button';
         customBtn.className = 'btn btn-ghost btn-sm';
-        customBtn.textContent = 'Personalizar nome';
+        customBtn.textContent = 'Link curto';
         customBtn.addEventListener('click', () => {
           createSlug.value = sf.autoSlug;
-          createTitle.value = sf.name;
+          createTitle.value = sf.effectiveTitle || sf.name;
+          createEventDate.value = sf.effectiveDate || '';
           createUrl.value = sf.driveUrl;
           createMode.value = 'gallery';
           createShowHome.checked = true;
@@ -563,10 +595,27 @@
     }
   }
 
+  function openFolderModal(sf) {
+    folderIdInput.value = sf.folderId;
+    folderRawNameEl.textContent = sf.rawName || sf.name;
+    folderTitleInput.value = sf.customTitle || sf.effectiveTitle || sf.name;
+    folderDateInput.value = sf.customEventDate || sf.effectiveDate || '';
+    folderDescInput.value = sf.customDescription || sf.description || '';
+    showError(folderError, '');
+    folderModal.classList.remove('hidden');
+    folderTitleInput.focus();
+  }
+
+  function closeFolderModal() {
+    folderModal.classList.add('hidden');
+    showError(folderError, '');
+  }
+
   function openEditModal(item) {
     editId.value = String(item.id);
     editSlug.value = item.slug;
     editTitle.value = item.title;
+    editEventDate.value = item.eventDate || '';
     editUrl.value = item.target_url;
     editMode.value = item.mode === 'redirect' ? 'redirect' : 'gallery';
     editShowHome.checked = item.showInHome !== false;
@@ -668,6 +717,7 @@
         body: JSON.stringify({
           slug: createSlug.value,
           title: createTitle.value,
+          eventDate: createEventDate.value,
           target_url: createUrl.value,
           mode: createMode.value,
           showInHome: createShowHome.checked,
@@ -715,6 +765,7 @@
         body: JSON.stringify({
           slug: editSlug.value,
           title: editTitle.value,
+          eventDate: editEventDate.value,
           target_url: editUrl.value,
           mode: editMode.value,
           showInHome: editShowHome.checked,
@@ -733,14 +784,46 @@
     }
   });
 
+  folderForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showError(folderError, '');
+    folderSubmit.disabled = true;
+
+    const fid = folderIdInput.value;
+    try {
+      await api(`/api/drive/folder-meta/${encodeURIComponent(fid)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: folderTitleInput.value,
+          eventDate: folderDateInput.value,
+          description: folderDescInput.value,
+        }),
+      });
+      closeFolderModal();
+      await loadSubfolders(true);
+      showToast('Nome e data do evento salvos!');
+    } catch (err) {
+      showError(folderError, err.message);
+    } finally {
+      folderSubmit.disabled = false;
+    }
+  });
+
+  folderClose.addEventListener('click', closeFolderModal);
+  folderCancel.addEventListener('click', closeFolderModal);
+  folderModal.addEventListener('click', (e) => {
+    if (e.target === folderModal) closeFolderModal();
+  });
+
   editClose.addEventListener('click', closeEditModal);
   editCancel.addEventListener('click', closeEditModal);
   editModal.addEventListener('click', (e) => {
     if (e.target === editModal) closeEditModal();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !editModal.classList.contains('hidden')) {
-      closeEditModal();
+    if (e.key === 'Escape') {
+      if (!editModal.classList.contains('hidden')) closeEditModal();
+      if (!folderModal.classList.contains('hidden')) closeFolderModal();
     }
   });
 

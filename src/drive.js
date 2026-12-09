@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { normalizeSlug } from './validation.js';
+import { formatDriveFolderDisplay, parseExifDate } from './textFormat.js';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
 const CACHE_TTL_MS = 60 * 1000; // 1 minuto em memória
@@ -130,28 +131,37 @@ async function runWithConcurrency(items, limit, worker) {
   return results;
 }
 
-export async function getFolderCoverId(folderId) {
-  const cacheKey = `cover:${folderId}`;
+export async function getFolderCoverInfo(folderId) {
+  const cacheKey = `coverInfo:${folderId}`;
   const cached = getCached(cacheKey);
   if (cached !== null) return cached;
 
-  try {
+  const fetchFirstPhoto = async (parentId) => {
     const q = `'${escapeDriveQuery(
-      folderId
+      parentId
     )}' in parents and mimeType contains 'image/' and trashed = false`;
     const params = new URLSearchParams({
       q,
       pageSize: '1',
       orderBy: 'createdTime asc',
-      fields: 'files(id)',
+      fields: 'files(id,imageMediaMetadata(time))',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
     });
     const data = await driveFetch(`?${params.toString()}`);
-    let id = data.files?.[0]?.id || '';
+    const file = data.files?.[0];
+    if (!file) return null;
+    return {
+      coverId: String(file.id),
+      photoDate: parseExifDate(file.imageMediaMetadata?.time || ''),
+    };
+  };
 
-    // Fallback: if folder only has subfolders, grab cover from first subfolder
-    if (!id) {
+  try {
+    let info = await fetchFirstPhoto(folderId);
+
+    // Fallback: if folder only has subfolders, grab cover + EXIF date from first subfolder
+    if (!info) {
       const subQ = `'${escapeDriveQuery(
         folderId
       )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
@@ -166,26 +176,19 @@ export async function getFolderCoverId(folderId) {
       const subData = await driveFetch(`?${subParams.toString()}`);
       const subId = subData.files?.[0]?.id;
       if (subId) {
-        const subImgQ = `'${escapeDriveQuery(
-          subId
-        )}' in parents and mimeType contains 'image/' and trashed = false`;
-        const subImgParams = new URLSearchParams({
-          q: subImgQ,
-          pageSize: '1',
-          orderBy: 'createdTime asc',
-          fields: 'files(id)',
-          supportsAllDrives: 'true',
-          includeItemsFromAllDrives: 'true',
-        });
-        const subImgData = await driveFetch(`?${subImgParams.toString()}`);
-        id = subImgData.files?.[0]?.id || '';
+        info = await fetchFirstPhoto(subId);
       }
     }
 
-    return setCached(cacheKey, id);
+    return setCached(cacheKey, info || { coverId: '', photoDate: '' });
   } catch {
-    return '';
+    return { coverId: '', photoDate: '' };
   }
+}
+
+export async function getFolderCoverId(folderId) {
+  const info = await getFolderCoverInfo(folderId);
+  return info.coverId || '';
 }
 
 export async function listFolderPreviewPhotos(folderId, limit = 8) {
@@ -298,16 +301,29 @@ export async function listSubfoldersWithCovers(rootFolderId) {
   const rawFolders = data.files || [];
 
   const withCovers = await runWithConcurrency(rawFolders, 6, async (folder) => {
-    const coverId = await getFolderCoverId(folder.id);
+    const coverInfo = await getFolderCoverInfo(folder.id);
+    const rawName = String(folder.name || 'Sem nome');
+    const createdTime = String(folder.createdTime || '');
+    const { displayTitle, dateFromName } = formatDriveFolderDisplay(
+      rawName,
+      createdTime
+    );
+    const detectedDate =
+      dateFromName ||
+      coverInfo.photoDate ||
+      (createdTime ? createdTime.slice(0, 10) : '');
+
     return {
       folderId: String(folder.id),
-      name: String(folder.name || 'Sem nome'),
-      autoSlug: normalizeSlug(folder.name || '') || String(folder.id),
+      rawName,
+      name: displayTitle || rawName,
+      autoSlug: normalizeSlug(rawName) || String(folder.id),
       description: String(folder.description || ''),
-      createdTime: String(folder.createdTime || ''),
+      createdTime,
       modifiedTime: String(folder.modifiedTime || ''),
-      coverId: coverId || '',
-      coverUrl: coverId ? buildThumbUrl(coverId, 900) : '',
+      detectedDate,
+      coverId: coverInfo.coverId || '',
+      coverUrl: coverInfo.coverId ? buildThumbUrl(coverInfo.coverId, 900) : '',
       driveUrl: buildDriveFolderUrl(folder.id),
     };
   });

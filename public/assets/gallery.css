@@ -28,11 +28,13 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   font-family: var(--font-sans);
@@ -41,6 +43,7 @@ body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   position: relative;
+  overflow-x: clip;
 }
 
 body::before {
@@ -1207,45 +1210,150 @@ body::after {
 }
 
 @media (max-width: 640px) {
+  body::before {
+    inset: 0;
+    filter: none;
+    transform: none;
+  }
+  body::after {
+    background: linear-gradient(
+      to bottom,
+      rgba(246, 244, 239, 0.78) 0%,
+      rgba(246, 244, 239, 0.85) 50%,
+      rgba(246, 244, 239, 0.9) 100%
+    );
+  }
   .container {
-    padding: 0 16px;
+    padding: 0 14px;
+  }
+  .header-inner {
+    min-height: 62px;
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+  .brand-text strong {
+    font-size: 15.5px;
+    line-height: 1.2;
+  }
+  .nav-pill {
+    padding: 6px 12px;
+    font-size: 12.5px;
+  }
+  .page-main {
+    padding-top: 16px;
+    padding-bottom: 44px;
+  }
+  .featured-hero {
+    min-height: 420px;
+    border-radius: 18px;
+    margin-bottom: 28px;
+    box-shadow: var(--shadow-md);
+  }
+  .featured-scrim {
+    background: linear-gradient(
+      to top,
+      rgba(12, 16, 24, 0.94) 0%,
+      rgba(12, 16, 24, 0.62) 46%,
+      rgba(12, 16, 24, 0.14) 100%
+    );
+  }
+  .featured-content {
+    padding: 20px 16px 18px;
+    gap: 16px;
+  }
+  .featured-copy {
+    width: 100%;
+    gap: 10px;
+  }
+  .featured-eyebrow {
+    font-size: 10.5px;
+    padding: 4px 10px;
+  }
+  .featured-title {
+    font-size: 26px;
+    line-height: 1.14;
+  }
+  .featured-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .btn-hero-primary,
+  .btn-hero-ghost {
+    height: 42px;
+    padding: 0 14px;
+    font-size: 13.5px;
+    justify-content: center;
+  }
+  .carousel-controls {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .carousel-thumbs {
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .carousel-thumb-btn {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: none;
+    background: rgba(255, 255, 255, 0.4);
+    opacity: 1;
+  }
+  .carousel-thumb-btn img {
+    display: none;
+  }
+  .carousel-thumb-btn.is-active {
+    width: 24px;
+    background: var(--gold-light);
+    transform: none;
+    box-shadow: none;
+  }
+  .carousel-arrow {
+    top: 30%;
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+  }
+  .carousel-prev { left: 10px; }
+  .carousel-next { right: 10px; }
+  .section-bar {
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .hero-search {
+    max-width: 100%;
   }
   .albums-grid,
   .subfolders-grid {
     grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .album-card,
+  .subfolder-card {
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .photos-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .featured-hero {
-    min-height: 360px;
-    border-radius: 18px;
-    margin-bottom: 32px;
-  }
-  .featured-content {
-    padding: 22px 18px 20px;
-  }
-  .carousel-controls {
-    width: 100%;
-    align-items: flex-start;
-  }
-  .carousel-thumbs {
-    justify-content: flex-start;
-  }
-  .carousel-thumb-btn {
-    width: 38px;
-    height: 28px;
-  }
-  .carousel-arrow {
-    top: 38%;
-    width: 38px;
-    height: 38px;
-    font-size: 24px;
+    gap: 8px;
   }
   .album-banner {
-    padding: 22px 20px;
-    border-radius: 18px;
+    padding: 20px 18px;
+    border-radius: 16px;
+    margin-bottom: 20px;
+  }
+  .album-header-actions {
+    width: 100%;
   }
   .brand-text small,
   .lb-filename,

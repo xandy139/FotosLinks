@@ -27,6 +27,7 @@ const EMPTY_STORE = () => ({
   settings: DEFAULT_SETTINGS(),
   links: [],
   folderClicks: {},
+  folderMeta: {},
 });
 
 let blobSdkPromise = null;
@@ -70,6 +71,7 @@ function normalizeStore(raw) {
         id: Number(item.id),
         slug: String(item.slug || '').toLowerCase(),
         title: String(item.title || ''),
+        eventDate: String(item.eventDate || ''),
         target_url: String(item.target_url || ''),
         mode: item.mode === 'redirect' ? 'redirect' : 'gallery',
         showInHome: item.showInHome !== false,
@@ -90,9 +92,22 @@ function normalizeStore(raw) {
     }
   }
 
+  const folderMeta = {};
+  if (raw.folderMeta && typeof raw.folderMeta === 'object') {
+    for (const [k, v] of Object.entries(raw.folderMeta)) {
+      if (k && v && typeof v === 'object') {
+        folderMeta[k] = {
+          title: String(v.title || '').trim(),
+          eventDate: String(v.eventDate || '').trim(),
+          description: String(v.description || '').trim(),
+        };
+      }
+    }
+  }
+
   const maxId = links.reduce((max, item) => Math.max(max, item.id || 0), 0);
   const nextId = Math.max(Number(raw.nextId) || 1, maxId + 1);
-  return { nextId, settings, links, folderClicks };
+  return { nextId, settings, links, folderClicks, folderMeta };
 }
 
 function isAccessMismatchError(err) {
@@ -268,9 +283,28 @@ export async function incrementFolderClick(folderId) {
   return next;
 }
 
+export async function updateFolderMeta(folderId, { title, eventDate, description }) {
+  const store = await readStore();
+  const next = {
+    title: String(title || '').trim(),
+    eventDate: String(eventDate || '').trim(),
+    description: String(description || '').trim(),
+  };
+
+  if (!next.title && !next.eventDate && !next.description) {
+    delete store.folderMeta[folderId];
+  } else {
+    store.folderMeta[folderId] = next;
+  }
+
+  await writeStore(store);
+  return next;
+}
+
 export async function createLink({
   slug,
   title,
+  eventDate = '',
   target_url,
   mode = 'gallery',
   showInHome = true,
@@ -287,6 +321,7 @@ export async function createLink({
     id: store.nextId,
     slug: normalized,
     title,
+    eventDate,
     target_url,
     mode: mode === 'redirect' ? 'redirect' : 'gallery',
     showInHome: showInHome !== false,
@@ -318,6 +353,7 @@ export async function updateLink(id, changes) {
     ...current,
     slug: nextSlug,
     title: changes.title ?? current.title,
+    eventDate: changes.eventDate ?? current.eventDate,
     target_url: changes.target_url ?? current.target_url,
     mode:
       changes.mode === 'redirect' || changes.mode === 'gallery'

@@ -5,6 +5,7 @@ import {
   readStore,
   getSettings,
   updateSettings,
+  updateFolderMeta,
   listLinks,
   getActiveLinkBySlug,
   incrementFolderClick,
@@ -22,11 +23,13 @@ import {
   listFolderPreviewPhotos,
   getFolderMetadata,
   getFolderCoverId,
+  getFolderCoverInfo,
   buildThumbUrl,
   buildDriveFolderUrl,
   clearDriveCache,
   DriveApiError,
 } from './drive.js';
+import { formatDriveFolderDisplay } from './textFormat.js';
 import { renderGalleryHtml } from './galleryPage.js';
 import {
   verifyCredentials,
@@ -45,6 +48,7 @@ import {
   validateDriveUrl,
   validateTitle,
   validateLinkMode,
+  validateEventDate,
   extractDriveFolderId,
 } from './validation.js';
 
@@ -290,6 +294,7 @@ async function buildHomePayload() {
       const subfolders = await listSubfoldersWithCovers(rootFolderId);
       for (const sf of subfolders) {
         const customLink = linksByFolderId.get(sf.folderId);
+        const metaOverride = store.folderMeta[sf.folderId] || {};
         if (customLink && !customLink.showInHome) {
           includedFolderIds.add(sf.folderId);
           continue;
@@ -302,17 +307,28 @@ async function buildHomePayload() {
           (Number(customLink?.clicks) || 0) +
           (Number(store.folderClicks[sf.folderId]) || 0);
 
+        const effectiveTitle =
+          metaOverride.title || customLink?.title || sf.name;
+        const effectiveDate =
+          metaOverride.eventDate ||
+          customLink?.eventDate ||
+          sf.detectedDate ||
+          sf.createdTime ||
+          '';
+        const effectiveDesc =
+          metaOverride.description || sf.description || '';
+
         albums.push({
           id: sf.folderId,
           folderId: sf.folderId,
-          title: customLink?.title || sf.name,
-          description: sf.description || '',
+          title: effectiveTitle,
+          description: effectiveDesc,
           slug: customLink ? customLink.slug : sf.autoSlug,
           path: pathUrl,
           mode: customLink?.mode || 'gallery',
           coverUrl: sf.coverUrl || '',
           driveUrl: customLink?.target_url || sf.driveUrl,
-          date: sf.createdTime || sf.modifiedTime || customLink?.created_at || '',
+          date: effectiveDate,
           clicks,
           source: customLink ? 'custom+root' : 'root',
         });
@@ -328,27 +344,41 @@ async function buildHomePayload() {
     const fid = extractDriveFolderId(link.target_url);
     if (fid && includedFolderIds.has(fid)) continue;
 
+    const metaOverride = (fid && store.folderMeta[fid]) || {};
     let coverUrl = '';
+    let photoDate = '';
     if (fid && apiKeyConfigured) {
-      const coverId = await getFolderCoverId(fid);
-      if (coverId) coverUrl = buildThumbUrl(coverId, 900);
+      const coverInfo = await getFolderCoverInfo(fid);
+      if (coverInfo.coverId) coverUrl = buildThumbUrl(coverInfo.coverId, 900);
+      photoDate = coverInfo.photoDate || '';
     }
 
     albums.push({
       id: `link-${link.id}`,
       folderId: fid || '',
-      title: link.title || link.slug,
-      description: '',
+      title: metaOverride.title || link.title || link.slug,
+      description: metaOverride.description || '',
       slug: link.slug,
       path: `/${link.slug}`,
       mode: link.mode,
       coverUrl,
       driveUrl: link.target_url,
-      date: link.created_at,
+      date:
+        metaOverride.eventDate ||
+        link.eventDate ||
+        photoDate ||
+        link.created_at,
       clicks: Number(link.clicks) || 0,
       source: 'custom',
     });
   }
+
+  // Sort newest event first by date string (YYYY-MM-DD / ISO)
+  albums.sort((a, b) => {
+    const da = String(a.date || '').slice(0, 10);
+    const db = String(b.date || '').slice(0, 10);
+    return db.localeCompare(da);
+  });
 
   // Build featured carousel from the latest album (albums[0])
   let featured = null;
@@ -423,13 +453,17 @@ async function handleGalleryApi(req, res, pathname, url) {
         }
 
         const contents = await listFolderContents(folderId, { pageToken });
-        let fallbackTitle = customLink.title;
-        if (!fallbackTitle) {
+        const metaOverride = store.folderMeta[folderId] || {};
+        let fallbackTitle = metaOverride.title || customLink.title;
+        let detectedDate = customLink.eventDate || metaOverride.eventDate || '';
+        if (!fallbackTitle || !detectedDate) {
           try {
             const meta = await getFolderMetadata(folderId);
-            fallbackTitle = meta.name;
+            const formatted = formatDriveFolderDisplay(meta.name, meta.createdTime);
+            if (!fallbackTitle) fallbackTitle = formatted.displayTitle || meta.name;
+            if (!detectedDate) detectedDate = formatted.dateFromName;
           } catch {
-            fallbackTitle = customLink.slug;
+            if (!fallbackTitle) fallbackTitle = customLink.slug;
           }
         }
 
@@ -438,6 +472,8 @@ async function handleGalleryApi(req, res, pathname, url) {
           siteSubtitle: store.settings.siteSubtitle,
           slug: customLink.slug,
           title: fallbackTitle,
+          description: metaOverride.description || '',
+          date: metaOverride.eventDate || customLink.eventDate || detectedDate || '',
           folderId,
           driveUrl: customLink.target_url,
           clicks:
@@ -464,13 +500,15 @@ async function handleGalleryApi(req, res, pathname, url) {
       const contents = await listFolderContents(rootSubfolder.folderId, {
         pageToken,
       });
+      const metaOverride = store.folderMeta[rootSubfolder.folderId] || {};
 
       return sendJson(res, 200, {
         siteName: store.settings.siteName,
         siteSubtitle: store.settings.siteSubtitle,
         slug: rootSubfolder.autoSlug,
-        title: rootSubfolder.name,
-        description: rootSubfolder.description,
+        title: metaOverride.title || rootSubfolder.name,
+        description: metaOverride.description || rootSubfolder.description,
+        date: metaOverride.eventDate || rootSubfolder.detectedDate || '',
         folderId: rootSubfolder.folderId,
         driveUrl: rootSubfolder.driveUrl,
         clicks,
@@ -502,16 +540,20 @@ async function handleGalleryApi(req, res, pathname, url) {
           id: folderId,
           name: 'Álbum de Fotos',
           description: '',
+          createdTime: '',
         })),
         listFolderContents(folderId, { pageToken }),
       ]);
+      const metaOverride = store.folderMeta[folderId] || {};
+      const formatted = formatDriveFolderDisplay(meta.name, meta.createdTime);
 
       return sendJson(res, 200, {
         siteName: store.settings.siteName,
         siteSubtitle: store.settings.siteSubtitle,
         folderId,
-        title: meta.name,
-        description: meta.description || '',
+        title: metaOverride.title || formatted.displayTitle || meta.name,
+        description: metaOverride.description || meta.description || '',
+        date: metaOverride.eventDate || formatted.dateFromName || '',
         driveUrl: buildDriveFolderUrl(folderId),
         clicks,
         folders: contents.folders,
@@ -690,8 +732,18 @@ async function handleApi(req, res, pathname, url) {
 
       const enriched = subfolders.map((sf) => {
         const customLink = linksByFolderId.get(sf.folderId) || null;
+        const metaOverride = store.folderMeta[sf.folderId] || {};
         return {
           ...sf,
+          effectiveTitle: metaOverride.title || customLink?.title || sf.name,
+          effectiveDate:
+            metaOverride.eventDate ||
+            customLink?.eventDate ||
+            sf.detectedDate ||
+            '',
+          customTitle: metaOverride.title || '',
+          customEventDate: metaOverride.eventDate || '',
+          customDescription: metaOverride.description || '',
           clicks:
             (Number(store.folderClicks[sf.folderId]) || 0) +
             (Number(customLink?.clicks) || 0),
@@ -710,6 +762,39 @@ async function handleApi(req, res, pathname, url) {
         err,
         'Erro ao listar subpastas da pasta raiz do Google Drive.'
       );
+    }
+  }
+
+  const folderMetaMatch = pathname.match(
+    /^\/api\/drive\/folder-meta\/([a-zA-Z0-9_-]{10,})$/
+  );
+  if (folderMetaMatch && method === 'PUT') {
+    const folderId = folderMetaMatch[1];
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'Corpo da requisição inválido.' });
+    }
+
+    const titleRes = validateTitle(body.title, 120);
+    if (!titleRes.ok) return sendJson(res, 400, { error: titleRes.error });
+
+    const dateRes = validateEventDate(body.eventDate);
+    if (!dateRes.ok) return sendJson(res, 400, { error: dateRes.error });
+
+    const descRes = validateTitle(body.description, 240);
+    if (!descRes.ok) return sendJson(res, 400, { error: descRes.error });
+
+    try {
+      const saved = await updateFolderMeta(folderId, {
+        title: titleRes.value,
+        eventDate: dateRes.value,
+        description: descRes.value,
+      });
+      return sendJson(res, 200, { meta: saved });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao salvar dados do evento.');
     }
   }
 
@@ -739,6 +824,9 @@ async function handleApi(req, res, pathname, url) {
     const titleRes = validateTitle(body.title);
     if (!titleRes.ok) return sendJson(res, 400, { error: titleRes.error });
 
+    const dateRes = validateEventDate(body.eventDate);
+    if (!dateRes.ok) return sendJson(res, 400, { error: dateRes.error });
+
     const modeRes = validateLinkMode(body.mode);
     if (!modeRes.ok) return sendJson(res, 400, { error: modeRes.error });
 
@@ -746,6 +834,7 @@ async function handleApi(req, res, pathname, url) {
       const created = await createLink({
         slug: slugRes.value,
         title: titleRes.value,
+        eventDate: dateRes.value,
         target_url: urlRes.value,
         mode: modeRes.value,
         showInHome: body.showInHome !== false,
@@ -783,6 +872,12 @@ async function handleApi(req, res, pathname, url) {
       const titleRes = validateTitle(body.title);
       if (!titleRes.ok) return sendJson(res, 400, { error: titleRes.error });
       changes.title = titleRes.value;
+    }
+
+    if (body.eventDate !== undefined) {
+      const dateRes = validateEventDate(body.eventDate);
+      if (!dateRes.ok) return sendJson(res, 400, { error: dateRes.error });
+      changes.eventDate = dateRes.value;
     }
 
     if (body.mode !== undefined) {

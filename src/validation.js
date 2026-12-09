@@ -114,6 +114,23 @@ export function validateLinkMode(raw) {
   return { ok: false, error: 'Modo inválido. Use "gallery" ou "redirect".' };
 }
 
+export function validateEventDate(raw) {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Data inválida.' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: '' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return { ok: false, error: 'Informe a data no formato AAAA-MM-DD.' };
+  }
+  return { ok: true, value: trimmed };
+}
+
 export function extractDriveFolderId(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();

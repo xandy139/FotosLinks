@@ -48,9 +48,13 @@
     }
   }
 
-  function formatDate(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
+  function formatDate(raw) {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    const ymd = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const d = ymd
+      ? new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 12, 0, 0)
+      : new Date(str);
     if (Number.isNaN(d.getTime())) return '';
     return d.toLocaleDateString('pt-BR', {
       day: '2-digit',
@@ -312,13 +316,15 @@
         state.carouselPaused = false;
       });
 
-      // Touch swipe support on carousel
+      // Touch swipe support on carousel (only horizontal swipes, never blocks vertical scroll)
       let startX = 0;
+      let startY = 0;
       section.addEventListener(
         'touchstart',
         (e) => {
           if (e.touches.length === 1) {
             startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
             state.carouselPaused = true;
           }
         },
@@ -330,7 +336,8 @@
           state.carouselPaused = false;
           if (e.changedTouches.length !== 1) return;
           const dx = e.changedTouches[0].clientX - startX;
-          if (Math.abs(dx) > 45) {
+          const dy = e.changedTouches[0].clientY - startY;
+          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) {
             if (dx < 0) goTo(currentIndex + 1);
             else goTo(currentIndex - 1);
           }
@@ -644,6 +651,14 @@
 
       const submeta = document.createElement('div');
       submeta.className = 'album-submeta';
+
+      const dateText = formatDate(data.date);
+      if (dateText) {
+        const datePill = document.createElement('span');
+        datePill.className = 'pill';
+        datePill.textContent = dateText;
+        submeta.append(datePill);
+      }
 
       const photoCountPill = document.createElement('span');
       photoCountPill.className = 'pill';
