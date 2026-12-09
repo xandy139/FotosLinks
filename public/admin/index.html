@@ -106,6 +106,64 @@
         </form>
       </section>
 
+      <!-- Carrossel em Destaque (Página Inicial) -->
+      <section id="carousel-card" class="card hidden">
+        <div class="card-header">
+          <h2>Carrossel em destaque (Página inicial)</h2>
+          <p>Escolha entre a seleção automática inteligente (melhores fotos de momentos diferentes do evento) ou marque manualmente as fotos que quer destacar.</p>
+        </div>
+
+        <form id="carousel-form" class="form-stack">
+          <div class="form-row">
+            <div class="field">
+              <label for="carousel-mode">Modo de seleção das fotos</label>
+              <select id="carousel-mode">
+                <option value="auto">Automático inteligente (melhores momentos do evento)</option>
+                <option value="manual">Seleção manual (escolher fotos abaixo)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="carousel-album">Evento exibido no carrossel</label>
+              <select id="carousel-album">
+                <option value="">Sempre o evento mais recente</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="carousel-auto-hint" class="alert alert-info">
+            No modo <strong>Automático inteligente</strong>, o sistema divide o evento em 8 momentos do início ao fim e seleciona automaticamente as fotos mais nítidas e com melhor enquadramento horizontal.
+          </div>
+
+          <div id="carousel-manual-panel" class="carousel-manual-panel hidden">
+            <div class="picker-toolbar">
+              <div class="picker-status">
+                <strong id="picker-selected-count">0 fotos selecionadas</strong>
+                <span class="optional">(clique nas fotos para selecionar na ordem desejada — máximo 12)</span>
+              </div>
+              <div class="picker-actions">
+                <select id="picker-subfolder" class="hidden" aria-label="Subpasta do evento"></select>
+                <button id="picker-clear-btn" type="button" class="btn btn-ghost btn-sm">Limpar seleção</button>
+              </div>
+            </div>
+
+            <div id="picker-loading" class="picker-loading hidden">Carregando fotos do Google Drive...</div>
+            <p id="picker-error" class="alert alert-error hidden" role="alert"></p>
+            <div id="picker-grid" class="picker-grid"></div>
+
+            <div id="picker-more-wrap" class="picker-more-wrap hidden">
+              <button id="picker-more-btn" type="button" class="btn btn-ghost btn-sm">Carregar mais fotos</button>
+            </div>
+          </div>
+
+          <p id="carousel-error" class="alert alert-error hidden" role="alert"></p>
+
+          <div class="form-actions">
+            <button id="carousel-submit" type="submit" class="btn btn-primary">Salvar carrossel</button>
+          </div>
+        </form>
+      </section>
+
       <!-- Subpastas detectadas na Pasta Raiz -->
       <section id="subfolders-card" class="card hidden">
         <div class="list-header">

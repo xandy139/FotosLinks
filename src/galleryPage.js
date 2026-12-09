@@ -56,10 +56,6 @@ export function renderGalleryHtml({
           <small id="header-site-sub">${safeDesc}</small>
         </span>
       </a>
-
-      <nav class="header-actions" id="header-actions">
-        <a href="/" class="nav-pill" id="nav-albums">Álbuns</a>
-      </nav>
     </div>
   </header>
 
@@ -77,7 +73,6 @@ export function renderGalleryHtml({
         <span class="footer-dot" aria-hidden="true">•</span>
         <span id="footer-site-sub">${safeDesc}</span>
       </div>
-      <a href="/admin" class="footer-admin-link">Área administrativa</a>
     </div>
   </footer>
 

@@ -191,74 +191,163 @@ export async function getFolderCoverId(folderId) {
   return info.coverId || '';
 }
 
+function mapPreviewFile(file) {
+  return {
+    id: String(file.id),
+    name: String(file.name || 'Foto'),
+    width: Number(file.imageMediaMetadata?.width) || 0,
+    height: Number(file.imageMediaMetadata?.height) || 0,
+    size: Number(file.size) || 0,
+    captureTime: String(file.imageMediaMetadata?.time || file.createdTime || ''),
+    thumbUrl: buildThumbUrl(file.id, 1000),
+    heroUrl: buildThumbUrl(file.id, 1600),
+    fullUrl: buildThumbUrl(file.id, 2000),
+    downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
+    viewUrl: buildDriveFileViewUrl(file.id),
+  };
+}
+
+/**
+ * Pontua uma foto para o carrossel principal:
+ * - Valoriza fotos horizontais (enquadram melhor no hero largo sem cortar pessoas)
+ * - Valoriza boa resolução e tamanho de arquivo saudável (mais nitidez/detalhe)
+ */
+function scorePhotoForCarousel(photo) {
+  let score = 0;
+  const w = photo.width;
+  const h = photo.height;
+
+  if (w > 0 && h > 0) {
+    const ratio = w / h;
+    // Ideal para carrossel: paisagem entre 1.25 e 1.85 (4:3, 3:2, 16:9)
+    if (ratio >= 1.25 && ratio <= 1.85) {
+      score += 55;
+    } else if (ratio > 1.0 && ratio < 2.2) {
+      score += 32;
+    } else {
+      // Vertical ainda pode ser escolhida se não houver horizontais na faixa
+      score += 8;
+    }
+
+    const megapixels = (w * h) / 1_000_000;
+    score += Math.min(megapixels, 12) * 2.2;
+  }
+
+  if (photo.size > 0) {
+    const mb = photo.size / (1024 * 1024);
+    // Fotos entre 0.4MB e 8MB tendem a ter ótima nitidez e informação visual
+    if (mb >= 0.4 && mb <= 10) {
+      score += 12 + Math.min(mb, 5) * 1.5;
+    } else if (mb > 0.15) {
+      score += 6;
+    }
+  }
+
+  return score;
+}
+
+/**
+ * Seleciona até `limit` fotos de momentos DIFERENTES do evento,
+ * dividindo o álbum em faixas cronológicas e pegando a melhor foto de cada faixa.
+ */
+export function selectSmartHighlightPhotos(photos, limit = 8) {
+  if (!Array.isArray(photos) || photos.length === 0) return [];
+  if (photos.length <= limit) return photos;
+
+  const sorted = [...photos].sort((a, b) => {
+    const ta = a.captureTime || a.name;
+    const tb = b.captureTime || b.name;
+    return String(ta).localeCompare(String(tb));
+  });
+
+  const selected = [];
+  const bucketSize = sorted.length / limit;
+
+  for (let i = 0; i < limit; i += 1) {
+    const start = Math.floor(i * bucketSize);
+    const end = Math.max(start + 1, Math.floor((i + 1) * bucketSize));
+    const bucket = sorted.slice(start, Math.min(end, sorted.length));
+    if (bucket.length === 0) continue;
+
+    let best = bucket[0];
+    let bestScore = scorePhotoForCarousel(best);
+    for (let j = 1; j < bucket.length; j += 1) {
+      const s = scorePhotoForCarousel(bucket[j]);
+      if (s > bestScore) {
+        best = bucket[j];
+        bestScore = s;
+      }
+    }
+    selected.push(best);
+  }
+
+  return selected;
+}
+
 export async function listFolderPreviewPhotos(folderId, limit = 8) {
   if (!folderId) return [];
-  const cacheKey = `preview:${folderId}:${limit}`;
+  const cacheKey = `smartPreview:${folderId}:${limit}`;
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const mapFiles = (files) =>
-    (files || []).map((file) => ({
-      id: String(file.id),
-      name: String(file.name || 'Foto'),
-      thumbUrl: buildThumbUrl(file.id, 1000),
-      heroUrl: buildThumbUrl(file.id, 1600),
-      fullUrl: buildThumbUrl(file.id, 2000),
-      downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
-      viewUrl: buildDriveFileViewUrl(file.id),
-    }));
-
-  try {
+  const fetchBatch = async (parentId) => {
     const q = `'${escapeDriveQuery(
-      folderId
+      parentId
     )}' in parents and mimeType contains 'image/' and trashed = false`;
     const params = new URLSearchParams({
       q,
-      pageSize: String(limit),
-      orderBy: 'name asc',
-      fields: 'files(id,name,webContentLink)',
+      pageSize: '100',
+      orderBy: 'createdTime asc',
+      fields:
+        'files(id,name,size,createdTime,imageMediaMetadata(width,height,time),webContentLink)',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
     });
     const data = await driveFetch(`?${params.toString()}`);
-    let photos = mapFiles(data.files);
+    return (data.files || []).map(mapPreviewFile);
+  };
 
-    // Fallback to first subfolder if event folder only has nested folders
-    if (photos.length === 0) {
+  try {
+    let allPhotos = await fetchBatch(folderId);
+
+    // Se a pasta do evento tiver apenas subpastas, coleta fotos das primeiras subpastas
+    if (allPhotos.length === 0) {
       const subQ = `'${escapeDriveQuery(
         folderId
       )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
       const subParams = new URLSearchParams({
         q: subQ,
-        pageSize: '1',
-        orderBy: 'createdTime desc',
+        pageSize: '4',
+        orderBy: 'createdTime asc',
         fields: 'files(id)',
         supportsAllDrives: 'true',
         includeItemsFromAllDrives: 'true',
       });
       const subData = await driveFetch(`?${subParams.toString()}`);
-      const subId = subData.files?.[0]?.id;
-      if (subId) {
-        const subImgQ = `'${escapeDriveQuery(
-          subId
-        )}' in parents and mimeType contains 'image/' and trashed = false`;
-        const subImgParams = new URLSearchParams({
-          q: subImgQ,
-          pageSize: String(limit),
-          orderBy: 'name asc',
-          fields: 'files(id,name,webContentLink)',
-          supportsAllDrives: 'true',
-          includeItemsFromAllDrives: 'true',
-        });
-        const subImgData = await driveFetch(`?${subImgParams.toString()}`);
-        photos = mapFiles(subImgData.files);
-      }
+      const subIds = (subData.files || []).map((f) => f.id);
+      const batches = await runWithConcurrency(subIds, 4, fetchBatch);
+      allPhotos = batches.flat();
     }
 
-    return setCached(cacheKey, photos);
+    const highlights = selectSmartHighlightPhotos(allPhotos, limit);
+    return setCached(cacheKey, highlights);
   } catch {
     return [];
   }
+}
+
+export function buildPhotosFromIds(photoIds) {
+  return (photoIds || [])
+    .filter(Boolean)
+    .map((id) => ({
+      id: String(id),
+      name: 'Foto em destaque',
+      thumbUrl: buildThumbUrl(id, 1000),
+      heroUrl: buildThumbUrl(id, 1600),
+      fullUrl: buildThumbUrl(id, 2000),
+      downloadUrl: buildDownloadUrl(id),
+      viewUrl: buildDriveFileViewUrl(id),
+    }));
 }
 
 export async function getFolderMetadata(folderId) {

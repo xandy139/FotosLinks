@@ -8,10 +8,21 @@
       siteName: 'Fotos Paróquia Santa Cruz Londrina',
       siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
       rootFolderUrl: '',
+      carousel: {
+        mode: 'auto',
+        albumFolderId: '',
+        photoIds: [],
+      },
     },
     subfolders: [],
     links: [],
     search: '',
+    picker: {
+      folderId: '',
+      photos: [],
+      nextPageToken: '',
+      selectedIds: [],
+    },
   };
 
   const loginView = document.getElementById('login-view');
@@ -43,6 +54,24 @@
   const subfoldersList = document.getElementById('subfolders-list');
   const subfoldersError = document.getElementById('subfolders-error');
   const refreshSubfoldersBtn = document.getElementById('refresh-subfolders-btn');
+
+  // Carousel config
+  const carouselCard = document.getElementById('carousel-card');
+  const carouselForm = document.getElementById('carousel-form');
+  const carouselMode = document.getElementById('carousel-mode');
+  const carouselAlbum = document.getElementById('carousel-album');
+  const carouselAutoHint = document.getElementById('carousel-auto-hint');
+  const carouselManualPanel = document.getElementById('carousel-manual-panel');
+  const carouselError = document.getElementById('carousel-error');
+  const carouselSubmit = document.getElementById('carousel-submit');
+  const pickerSelectedCount = document.getElementById('picker-selected-count');
+  const pickerSubfolder = document.getElementById('picker-subfolder');
+  const pickerClearBtn = document.getElementById('picker-clear-btn');
+  const pickerLoading = document.getElementById('picker-loading');
+  const pickerError = document.getElementById('picker-error');
+  const pickerGrid = document.getElementById('picker-grid');
+  const pickerMoreWrap = document.getElementById('picker-more-wrap');
+  const pickerMoreBtn = document.getElementById('picker-more-btn');
 
   // Create link
   const createLinkSection = document.getElementById('create-link-section');
@@ -271,6 +300,211 @@
     settingRootUrl.value = state.settings.rootFolderUrl || '';
     adminBrandTitle.textContent =
       state.settings.siteName || 'Fotos Paróquia Santa Cruz Londrina';
+
+    const c = state.settings.carousel || {
+      mode: 'auto',
+      albumFolderId: '',
+      photoIds: [],
+    };
+    carouselMode.value = c.mode === 'manual' ? 'manual' : 'auto';
+    state.picker.selectedIds = Array.isArray(c.photoIds) ? [...c.photoIds] : [];
+    syncCarouselModeUi();
+  }
+
+  /* ==================== CAROUSEL PICKER ==================== */
+  function getAvailableAlbumsForCarousel() {
+    const items = [];
+    const seen = new Set();
+
+    // Subfolders sorted newest first by effectiveDate
+    const sortedSubs = [...state.subfolders].sort((a, b) =>
+      String(b.effectiveDate || '').localeCompare(String(a.effectiveDate || ''))
+    );
+    for (const sf of sortedSubs) {
+      if (!sf.folderId || seen.has(sf.folderId)) continue;
+      seen.add(sf.folderId);
+      items.push({
+        folderId: sf.folderId,
+        label: sf.effectiveTitle || sf.name,
+      });
+    }
+
+    for (const link of state.links) {
+      if (!link.active) continue;
+      const m = String(link.target_url || '').match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+      const fid = m?.[1];
+      if (!fid || seen.has(fid)) continue;
+      seen.add(fid);
+      items.push({
+        folderId: fid,
+        label: link.title || link.slug,
+      });
+    }
+
+    return items;
+  }
+
+  function populateCarouselAlbumSelect() {
+    if (!state.hasDriveApiKey) {
+      carouselCard.classList.add('hidden');
+      return;
+    }
+
+    const albums = getAvailableAlbumsForCarousel();
+    if (albums.length === 0) {
+      carouselCard.classList.add('hidden');
+      return;
+    }
+
+    carouselCard.classList.remove('hidden');
+    const savedAlbumId = state.settings.carousel?.albumFolderId || '';
+
+    carouselAlbum.innerHTML = '';
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = `Sempre o evento mais recente (${albums[0].label})`;
+    carouselAlbum.append(autoOpt);
+
+    for (const alb of albums) {
+      const opt = document.createElement('option');
+      opt.value = alb.folderId;
+      opt.textContent = alb.label;
+      carouselAlbum.append(opt);
+    }
+
+    carouselAlbum.value =
+      savedAlbumId && albums.some((a) => a.folderId === savedAlbumId)
+        ? savedAlbumId
+        : '';
+
+    syncCarouselModeUi();
+  }
+
+  function getTargetCarouselFolderId() {
+    if (carouselAlbum.value) return carouselAlbum.value;
+    const albums = getAvailableAlbumsForCarousel();
+    return albums[0]?.folderId || '';
+  }
+
+  function updatePickerCountLabel() {
+    const n = state.picker.selectedIds.length;
+    pickerSelectedCount.textContent =
+      n === 1 ? '1 foto selecionada' : `${n} fotos selecionadas`;
+  }
+
+  function renderPickerGrid() {
+    updatePickerCountLabel();
+    pickerGrid.innerHTML = '';
+
+    for (const photo of state.picker.photos) {
+      const selIdx = state.picker.selectedIds.indexOf(photo.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `picker-item${selIdx !== -1 ? ' is-selected' : ''}`;
+      btn.title = photo.name;
+
+      const img = document.createElement('img');
+      img.src = photo.thumbUrl;
+      img.alt = photo.name;
+      img.loading = 'lazy';
+      btn.append(img);
+
+      if (selIdx !== -1) {
+        const badge = document.createElement('span');
+        badge.className = 'picker-badge';
+        badge.textContent = String(selIdx + 1);
+        btn.append(badge);
+      }
+
+      btn.addEventListener('click', () => {
+        const idx = state.picker.selectedIds.indexOf(photo.id);
+        if (idx !== -1) {
+          state.picker.selectedIds.splice(idx, 1);
+        } else {
+          if (state.picker.selectedIds.length >= 12) {
+            showToast('Máximo de 12 fotos no carrossel.');
+            return;
+          }
+          state.picker.selectedIds.push(photo.id);
+        }
+        renderPickerGrid();
+      });
+
+      pickerGrid.append(btn);
+    }
+
+    if (state.picker.nextPageToken) {
+      pickerMoreWrap.classList.remove('hidden');
+    } else {
+      pickerMoreWrap.classList.add('hidden');
+    }
+  }
+
+  async function loadPickerPhotos(folderId, { append = false } = {}) {
+    if (!folderId) return;
+    showError(pickerError, '');
+
+    if (!append) {
+      state.picker.folderId = folderId;
+      state.picker.photos = [];
+      state.picker.nextPageToken = '';
+      pickerGrid.innerHTML = '';
+      pickerLoading.classList.remove('hidden');
+      pickerMoreWrap.classList.add('hidden');
+    }
+
+    try {
+      const qs =
+        append && state.picker.nextPageToken
+          ? `?pageToken=${encodeURIComponent(state.picker.nextPageToken)}`
+          : '';
+      const data = await api(
+        `/api/drive/folder-photos/${encodeURIComponent(folderId)}${qs}`
+      );
+
+      if (!append) {
+        if (Array.isArray(data.subfolders) && data.subfolders.length > 0) {
+          pickerSubfolder.innerHTML = '';
+          const rootOpt = document.createElement('option');
+          rootOpt.value = folderId;
+          rootOpt.textContent = 'Pasta principal';
+          pickerSubfolder.append(rootOpt);
+          for (const sf of data.subfolders) {
+            const opt = document.createElement('option');
+            opt.value = sf.folderId;
+            opt.textContent = sf.name;
+            pickerSubfolder.append(opt);
+          }
+          pickerSubfolder.value = data.sourceFolderId || folderId;
+          pickerSubfolder.classList.remove('hidden');
+        } else if (!pickerSubfolder.dataset.locked) {
+          pickerSubfolder.classList.add('hidden');
+        }
+      }
+
+      state.picker.photos.push(...(data.photos || []));
+      state.picker.nextPageToken = data.nextPageToken || '';
+      renderPickerGrid();
+    } catch (err) {
+      showError(pickerError, err.message);
+    } finally {
+      pickerLoading.classList.add('hidden');
+    }
+  }
+
+  function syncCarouselModeUi() {
+    const isManual = carouselMode.value === 'manual';
+    carouselAutoHint.classList.toggle('hidden', isManual);
+    carouselManualPanel.classList.toggle('hidden', !isManual);
+    updatePickerCountLabel();
+
+    if (isManual) {
+      const targetId = getTargetCarouselFolderId();
+      if (targetId && targetId !== state.picker.folderId) {
+        delete pickerSubfolder.dataset.locked;
+        loadPickerPhotos(targetId);
+      }
+    }
   }
 
   async function loadSettings() {
@@ -408,6 +642,7 @@
       );
       state.subfolders = data.subfolders || [];
       renderSubfolders();
+      populateCarouselAlbumSelect();
     } catch (err) {
       showError(subfoldersError, err.message);
     }
@@ -559,6 +794,7 @@
       const data = await api('/api/links');
       state.links = data.links || [];
       renderLinks();
+      populateCarouselAlbumSelect();
     } catch (err) {
       showError(storageWarning, err.message);
     }
@@ -690,6 +926,72 @@
       showError(settingsError, err.message);
     } finally {
       settingsSubmit.disabled = false;
+    }
+  });
+
+  carouselMode.addEventListener('change', syncCarouselModeUi);
+
+  carouselAlbum.addEventListener('change', () => {
+    delete pickerSubfolder.dataset.locked;
+    if (carouselMode.value === 'manual') {
+      state.picker.selectedIds = [];
+      loadPickerPhotos(getTargetCarouselFolderId());
+    }
+  });
+
+  pickerSubfolder.addEventListener('change', () => {
+    pickerSubfolder.dataset.locked = '1';
+    loadPickerPhotos(pickerSubfolder.value);
+  });
+
+  pickerClearBtn.addEventListener('click', () => {
+    state.picker.selectedIds = [];
+    renderPickerGrid();
+  });
+
+  pickerMoreBtn.addEventListener('click', async () => {
+    pickerMoreBtn.disabled = true;
+    try {
+      await loadPickerPhotos(state.picker.folderId, { append: true });
+    } finally {
+      pickerMoreBtn.disabled = false;
+    }
+  });
+
+  carouselForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showError(carouselError, '');
+
+    if (
+      carouselMode.value === 'manual' &&
+      state.picker.selectedIds.length === 0
+    ) {
+      showError(
+        carouselError,
+        'Selecione pelo menos 1 foto na grade acima ou troque para o modo Automático inteligente.'
+      );
+      return;
+    }
+
+    carouselSubmit.disabled = true;
+    try {
+      const data = await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          carousel: {
+            mode: carouselMode.value,
+            albumFolderId: carouselAlbum.value,
+            photoIds:
+              carouselMode.value === 'manual' ? state.picker.selectedIds : [],
+          },
+        }),
+      });
+      state.settings = data.settings;
+      showToast('Configuração do carrossel salva!');
+    } catch (err) {
+      showError(carouselError, err.message);
+    } finally {
+      carouselSubmit.disabled = false;
     }
   });
 

@@ -21,6 +21,7 @@ import {
   listSubfoldersWithCovers,
   listFolderContents,
   listFolderPreviewPhotos,
+  buildPhotosFromIds,
   getFolderMetadata,
   getFolderCoverId,
   getFolderCoverInfo,
@@ -380,15 +381,39 @@ async function buildHomePayload() {
     return db.localeCompare(da);
   });
 
-  // Build featured carousel from the latest album (albums[0])
+  // Build featured carousel (manual selection or smart automatic multi-moment highlights)
   let featured = null;
+  const carouselCfg = store.settings.carousel || {
+    mode: 'auto',
+    albumFolderId: '',
+    photoIds: [],
+  };
+
   if (albums.length > 0 && apiKeyConfigured) {
-    const latest = albums[0];
-    if (latest.folderId) {
-      const previewPhotos = await listFolderPreviewPhotos(latest.folderId, 8);
+    const targetAlbum =
+      (carouselCfg.albumFolderId &&
+        albums.find((a) => a.folderId === carouselCfg.albumFolderId)) ||
+      albums[0];
+
+    if (
+      carouselCfg.mode === 'manual' &&
+      Array.isArray(carouselCfg.photoIds) &&
+      carouselCfg.photoIds.length > 0
+    ) {
+      featured = {
+        mode: 'manual',
+        album: targetAlbum,
+        photos: buildPhotosFromIds(carouselCfg.photoIds),
+      };
+    } else if (targetAlbum?.folderId) {
+      const previewPhotos = await listFolderPreviewPhotos(
+        targetAlbum.folderId,
+        8
+      );
       if (previewPhotos.length > 0) {
         featured = {
-          album: latest,
+          mode: 'auto',
+          album: targetAlbum,
           photos: previewPhotos,
         };
       }
@@ -691,12 +716,64 @@ async function handleApi(req, res, pathname, url) {
       }
     }
 
+    if (body.carousel !== undefined && body.carousel && typeof body.carousel === 'object') {
+      const mode = body.carousel.mode === 'manual' ? 'manual' : 'auto';
+      const albumFolderId = String(body.carousel.albumFolderId || '').trim();
+      const rawIds = Array.isArray(body.carousel.photoIds)
+        ? body.carousel.photoIds
+        : [];
+      const photoIds = rawIds
+        .map((id) => String(id || '').trim())
+        .filter((id) => /^[a-zA-Z0-9_-]{10,}$/.test(id))
+        .slice(0, 12);
+      changes.carousel = { mode, albumFolderId, photoIds };
+    }
+
     try {
       const settings = await updateSettings(changes);
       clearDriveCache();
       return sendJson(res, 200, { settings });
     } catch (err) {
       return handleKnownError(res, err, 'Erro ao salvar configurações.');
+    }
+  }
+
+  const adminPhotosMatch = pathname.match(
+    /^\/api\/drive\/folder-photos\/([a-zA-Z0-9_-]{10,})$/
+  );
+  if (adminPhotosMatch && method === 'GET') {
+    const folderId = adminPhotosMatch[1];
+    const pageToken = url.searchParams.get('pageToken') || '';
+    try {
+      const contents = await listFolderContents(folderId, {
+        pageToken,
+        pageSize: 48,
+      });
+      // Se a pasta só tiver subpastas e for a primeira página, lista as fotos da primeira subpasta também
+      if (
+        !pageToken &&
+        contents.photos.length === 0 &&
+        contents.folders.length > 0
+      ) {
+        const subContents = await listFolderContents(
+          contents.folders[0].folderId,
+          { pageSize: 48 }
+        );
+        return sendJson(res, 200, {
+          photos: subContents.photos,
+          nextPageToken: subContents.nextPageToken,
+          sourceFolderId: contents.folders[0].folderId,
+          subfolders: contents.folders,
+        });
+      }
+      return sendJson(res, 200, {
+        photos: contents.photos,
+        nextPageToken: contents.nextPageToken,
+        sourceFolderId: folderId,
+        subfolders: contents.folders,
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao listar fotos da pasta.');
     }
   }
 

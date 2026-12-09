@@ -16,10 +16,17 @@ export class StorageConfigError extends Error {
   }
 }
 
+const DEFAULT_CAROUSEL = () => ({
+  mode: 'auto', // 'auto' | 'manual'
+  albumFolderId: '',
+  photoIds: [],
+});
+
 const DEFAULT_SETTINGS = () => ({
   siteName: 'Fotos Paróquia Santa Cruz Londrina',
   siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
   rootFolderUrl: config.defaultRootFolderUrl || '',
+  carousel: DEFAULT_CAROUSEL(),
 });
 
 const EMPTY_STORE = () => ({
@@ -61,6 +68,21 @@ function normalizeStore(raw) {
       ? defaults.siteName
       : rawSiteName;
 
+  const rawCarousel =
+    rawSettings.carousel && typeof rawSettings.carousel === 'object'
+      ? rawSettings.carousel
+      : {};
+  const carousel = {
+    mode: rawCarousel.mode === 'manual' ? 'manual' : 'auto',
+    albumFolderId: String(rawCarousel.albumFolderId || '').trim(),
+    photoIds: Array.isArray(rawCarousel.photoIds)
+      ? rawCarousel.photoIds
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+          .slice(0, 12)
+      : [],
+  };
+
   const settings = {
     siteName: migratedSiteName,
     siteSubtitle:
@@ -70,6 +92,7 @@ function normalizeStore(raw) {
     rootFolderUrl: String(
       rawSettings.rootFolderUrl || defaults.rootFolderUrl || ''
     ).trim(),
+    carousel,
   };
 
   const links = Array.isArray(raw.links)
@@ -244,10 +267,24 @@ export async function getSettings() {
 
 export async function updateSettings(changes) {
   const store = await readStore();
+  const nextCarousel = changes.carousel
+    ? {
+        mode: changes.carousel.mode === 'manual' ? 'manual' : 'auto',
+        albumFolderId: String(changes.carousel.albumFolderId || '').trim(),
+        photoIds: Array.isArray(changes.carousel.photoIds)
+          ? changes.carousel.photoIds
+              .map((id) => String(id || '').trim())
+              .filter(Boolean)
+              .slice(0, 12)
+          : [],
+      }
+    : store.settings.carousel;
+
   store.settings = {
     siteName: changes.siteName ?? store.settings.siteName,
     siteSubtitle: changes.siteSubtitle ?? store.settings.siteSubtitle,
     rootFolderUrl: changes.rootFolderUrl ?? store.settings.rootFolderUrl,
+    carousel: nextCarousel,
   };
   await writeStore(store);
   return store.settings;
