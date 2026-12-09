@@ -413,7 +413,9 @@ export async function handleRequest(req, res) {
           return sendNotFoundPage(res, rawSlug);
         }
 
-        const link = await getActiveLinkBySlug(decodedSlug);
+        const link = await getActiveLinkBySlug(decodedSlug, {
+          countClick: method === 'GET',
+        });
         if (link) {
           res.writeHead(302, {
             Location: link.target_url,

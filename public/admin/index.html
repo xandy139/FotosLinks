@@ -132,17 +132,24 @@
       <section class="card">
         <div class="list-header">
           <div>
-            <h2>Links cadastrados <span id="links-count" class="count-badge">0</span></h2>
+            <h2>
+              Links cadastrados
+              <span id="links-count" class="count-badge">0</span>
+              <span id="total-clicks" class="clicks-summary">0 cliques</span>
+            </h2>
             <p>Copie o link personalizado para enviar ou edite o destino quando precisar.</p>
           </div>
 
-          <div class="search-wrap">
-            <input
-              id="search-input"
-              type="search"
-              placeholder="Buscar por nome ou descrição..."
-              aria-label="Buscar links"
-            />
+          <div class="list-controls">
+            <div class="search-wrap">
+              <input
+                id="search-input"
+                type="search"
+                placeholder="Buscar por nome ou descrição..."
+                aria-label="Buscar links"
+              />
+            </div>
+            <button id="refresh-btn" type="button" class="btn btn-ghost">Atualizar</button>
           </div>
         </div>
 

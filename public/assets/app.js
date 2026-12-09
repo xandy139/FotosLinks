@@ -29,7 +29,9 @@
   const slugPreview = document.getElementById('slug-preview');
 
   const searchInput = document.getElementById('search-input');
+  const refreshBtn = document.getElementById('refresh-btn');
   const linksCount = document.getElementById('links-count');
+  const totalClicksEl = document.getElementById('total-clicks');
   const linksEmpty = document.getElementById('links-empty');
   const linksList = document.getElementById('links-list');
 
@@ -213,6 +215,12 @@
     });
 
     linksCount.textContent = String(state.links.length);
+    const totalClicks = state.links.reduce(
+      (sum, item) => sum + (Number(item.clicks) || 0),
+      0
+    );
+    totalClicksEl.textContent =
+      totalClicks === 1 ? '1 clique' : `${totalClicks} cliques`;
     linksList.innerHTML = '';
 
     if (filtered.length === 0) {
@@ -275,7 +283,17 @@
 
       const meta = document.createElement('div');
       meta.className = 'link-meta';
-      meta.textContent = `Criado em ${formatDate(item.created_at)}`;
+
+      const clicksCount = Number(item.clicks) || 0;
+      const clicksBadge = document.createElement('span');
+      clicksBadge.className = 'clicks-pill';
+      clicksBadge.textContent =
+        clicksCount === 1 ? '1 clique' : `${clicksCount} cliques`;
+
+      const dateSpan = document.createElement('span');
+      dateSpan.textContent = `Criado em ${formatDate(item.created_at)}`;
+
+      meta.append(clicksBadge, dateSpan);
       info.append(meta);
 
       const actions = document.createElement('div');
@@ -434,6 +452,16 @@
   searchInput.addEventListener('input', () => {
     state.search = searchInput.value;
     renderLinks();
+  });
+
+  refreshBtn.addEventListener('click', async () => {
+    refreshBtn.disabled = true;
+    try {
+      await loadLinks();
+      showToast('Contadores atualizados.');
+    } finally {
+      refreshBtn.disabled = false;
+    }
   });
 
   editForm.addEventListener('submit', async (e) => {

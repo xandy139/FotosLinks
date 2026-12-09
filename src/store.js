@@ -44,6 +44,7 @@ function normalizeStore(raw) {
     title: String(item.title || ''),
     target_url: String(item.target_url || ''),
     active: item.active !== false,
+    clicks: Number(item.clicks) || 0,
     created_at: String(item.created_at || new Date().toISOString()),
     updated_at: String(item.updated_at || new Date().toISOString()),
   }));
@@ -180,12 +181,22 @@ export async function listLinks() {
   return [...store.links].sort((a, b) => b.id - a.id);
 }
 
-export async function getActiveLinkBySlug(slug) {
+export async function getActiveLinkBySlug(slug, { countClick = false } = {}) {
   const store = await readStore();
   const normalized = String(slug || '').toLowerCase();
-  return (
-    store.links.find((item) => item.active && item.slug === normalized) || null
-  );
+  const link =
+    store.links.find((item) => item.active && item.slug === normalized) || null;
+
+  if (link && countClick) {
+    link.clicks = (Number(link.clicks) || 0) + 1;
+    try {
+      await writeStore(store);
+    } catch (err) {
+      console.error('Erro ao registrar clique no JSON:', err);
+    }
+  }
+
+  return link;
 }
 
 export async function createLink({ slug, title, target_url }) {
@@ -203,6 +214,7 @@ export async function createLink({ slug, title, target_url }) {
     title,
     target_url,
     active: true,
+    clicks: 0,
     created_at: now,
     updated_at: now,
   };
