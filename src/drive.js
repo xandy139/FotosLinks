@@ -35,6 +35,10 @@ export function buildDriveFileViewUrl(fileId) {
   return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`;
 }
 
+export function buildDriveFilePreviewUrl(fileId) {
+  return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`;
+}
+
 function getCached(key) {
   const entry = cache.get(key);
   if (!entry) return null;
@@ -447,13 +451,27 @@ export async function listFolderContents(
 
   const tasks = [driveFetch(`?${imgParams.toString()}`)];
   if (!pageToken) {
+    const vidQuery = `'${escapeDriveQuery(
+      folderId
+    )}' in parents and mimeType contains 'video/' and trashed = false`;
+    const vidParams = new URLSearchParams({
+      q: vidQuery,
+      pageSize: '100',
+      orderBy: 'name asc',
+      fields:
+        'files(id,name,mimeType,size,createdTime,videoMediaMetadata(width,height,durationMillis),webContentLink)',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    tasks.push(driveFetch(`?${vidParams.toString()}`));
     tasks.push(listSubfoldersWithCovers(folderId));
   }
 
-  const [imgData, subfolders] = await Promise.all(tasks);
+  const [imgData, vidData, subfolders] = await Promise.all(tasks);
 
   const photos = (imgData.files || []).map((file) => ({
     id: String(file.id),
+    type: 'photo',
     name: String(file.name || 'Foto'),
     mimeType: String(file.mimeType || 'image/jpeg'),
     width: Number(file.imageMediaMetadata?.width) || 0,
@@ -465,9 +483,25 @@ export async function listFolderContents(
     viewUrl: buildDriveFileViewUrl(file.id),
   }));
 
+  const videos = ((vidData && vidData.files) || []).map((file) => ({
+    id: String(file.id),
+    type: 'video',
+    name: String(file.name || 'Vídeo'),
+    mimeType: String(file.mimeType || 'video/mp4'),
+    width: Number(file.videoMediaMetadata?.width) || 0,
+    height: Number(file.videoMediaMetadata?.height) || 0,
+    durationMs: Number(file.videoMediaMetadata?.durationMillis) || 0,
+    createdTime: String(file.createdTime || ''),
+    thumbUrl: buildThumbUrl(file.id, 800),
+    previewUrl: buildDriveFilePreviewUrl(file.id),
+    downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
+    viewUrl: buildDriveFileViewUrl(file.id),
+  }));
+
   const result = {
     folders: subfolders || [],
     photos,
+    videos,
     nextPageToken: imgData.nextPageToken || '',
   };
 

@@ -923,6 +923,185 @@ body::after {
   color: var(--text-light);
 }
 
+/* ==================== MEDIA TABS (FOTOS | VÍDEOS) ==================== */
+.media-tabs {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.media-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  border: none;
+  padding: 8px 2px 12px;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-light);
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.media-tab:hover {
+  color: var(--navy);
+}
+
+.media-tab.is-active {
+  color: var(--navy);
+}
+
+.media-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--gold);
+}
+
+.media-tab-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-light);
+  background: rgba(238, 234, 225, 0.85);
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+.media-tab.is-active .media-tab-count {
+  color: var(--navy);
+  background: var(--gold-soft);
+}
+
+.media-tab-sep {
+  color: var(--border-strong);
+  font-weight: 400;
+  padding-bottom: 4px;
+  user-select: none;
+}
+
+/* ==================== VIDEOS GRID ==================== */
+.videos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.video-card {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.video-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+  border-color: rgba(181, 131, 45, 0.55);
+}
+
+.video-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #14171d;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.video-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s ease, filter 0.25s ease;
+}
+
+.video-card:hover .video-thumb img {
+  transform: scale(1.04);
+  filter: brightness(0.88);
+}
+
+.video-play-circle {
+  position: absolute;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.66);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  padding-left: 3px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+
+.video-card:hover .video-play-circle {
+  transform: scale(1.08);
+  background: var(--gold);
+  border-color: #ffffff;
+}
+
+.video-duration {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  background: rgba(12, 16, 24, 0.78);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.video-card-bar {
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.video-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-dl-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--navy);
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.video-dl-btn:hover {
+  background: var(--navy);
+  color: #ffffff;
+}
+
 /* ==================== PHOTOS GRID ==================== */
 .photos-grid {
   display: grid;
@@ -1225,6 +1404,16 @@ body::after {
   transition: opacity 0.2s ease;
 }
 
+.lb-video {
+  width: min(960px, 100%);
+  aspect-ratio: 16 / 9;
+  max-height: calc(100vh - 110px);
+  border: none;
+  border-radius: 10px;
+  background: #000000;
+  box-shadow: 0 14px 48px rgba(0, 0, 0, 0.6);
+}
+
 .lb-nav {
   position: absolute;
   top: 50%;
@@ -1267,7 +1456,8 @@ body::after {
 }
 
 @media (max-width: 980px) {
-  .subfolders-grid {
+  .subfolders-grid,
+  .videos-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .album-card {
@@ -1383,9 +1573,10 @@ body::after {
   .albums-grid {
     gap: 16px;
   }
-  .subfolders-grid {
+  .subfolders-grid,
+  .videos-grid {
     grid-template-columns: 1fr;
-    gap: 16px;
+    gap: 14px;
   }
   .album-card {
     flex: 1 1 100%;

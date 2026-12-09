@@ -104,6 +104,7 @@ export function renderGalleryHtml({
       <div class="lb-img-wrap">
         <div id="lb-loading" class="spinner spinner-light hidden" aria-hidden="true"></div>
         <img id="lb-img" alt="" />
+        <iframe id="lb-video" class="lb-video hidden" title="Reprodutor de vídeo" allow="autoplay; fullscreen" allowfullscreen></iframe>
       </div>
       <button id="lb-next" type="button" class="lb-nav lb-next" aria-label="Próxima foto">&#8250;</button>
     </div>

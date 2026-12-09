@@ -8,10 +8,12 @@
 
   const lightbox = document.getElementById('lightbox');
   const lbImg = document.getElementById('lb-img');
+  const lbVideo = document.getElementById('lb-video');
   const lbLoading = document.getElementById('lb-loading');
   const lbCounter = document.getElementById('lb-counter');
   const lbFilename = document.getElementById('lb-filename');
   const lbDownload = document.getElementById('lb-download');
+  const lbDownloadLabel = lbDownload.querySelector('span');
   const lbOpenDrive = document.getElementById('lb-open-drive');
   const lbClose = document.getElementById('lb-close');
   const lbPrev = document.getElementById('lb-prev');
@@ -20,6 +22,8 @@
 
   const state = {
     photos: [],
+    videos: [],
+    lightboxItems: [],
     lightboxIndex: -1,
     nextPageToken: '',
     currentApiUrl: '',
@@ -163,6 +167,29 @@
       22,
       '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>'
     );
+
+  const createPlaySvg = () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '22');
+    svg.setAttribute('height', '22');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.innerHTML = '<polygon points="6 4 20 12 6 20 6 4"/>';
+    return svg;
+  };
+
+  function formatDuration(ms) {
+    const totalSec = Math.floor((Number(ms) || 0) / 1000);
+    if (totalSec <= 0) return '';
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
 
   /* ==================== LATEST EVENT CAROUSEL ==================== */
   function buildFeaturedCarousel(featured) {
@@ -589,11 +616,11 @@
       overlay.append(dl);
       tile.append(img, overlay);
 
-      tile.addEventListener('click', () => openLightbox(index));
+      tile.addEventListener('click', () => openLightbox(state.photos, index));
       tile.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          openLightbox(index);
+          openLightbox(state.photos, index);
         }
       });
 
@@ -601,9 +628,76 @@
     });
   }
 
+  function renderVideosGrid(gridEl, videos) {
+    gridEl.innerHTML = '';
+    videos.forEach((video, index) => {
+      const card = document.createElement('div');
+      card.className = 'video-card';
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('aria-label', `Reproduzir vídeo ${video.name}`);
+
+      const thumb = document.createElement('div');
+      thumb.className = 'video-thumb';
+
+      const img = document.createElement('img');
+      img.src = video.thumbUrl;
+      img.alt = video.name;
+      img.loading = 'lazy';
+      img.addEventListener('error', () => fallbackThumb(img, video.id, 800));
+
+      const playBadge = document.createElement('span');
+      playBadge.className = 'video-play-circle';
+      playBadge.append(createPlaySvg());
+
+      thumb.append(img, playBadge);
+
+      const durText = formatDuration(video.durationMs);
+      if (durText) {
+        const durPill = document.createElement('span');
+        durPill.className = 'video-duration';
+        durPill.textContent = durText;
+        thumb.append(durPill);
+      }
+
+      const bar = document.createElement('div');
+      bar.className = 'video-card-bar';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'video-name';
+      nameEl.textContent = video.name.replace(/\.[^.]+$/, '');
+      nameEl.title = video.name;
+
+      const dl = document.createElement('a');
+      dl.className = 'video-dl-btn';
+      dl.href = video.downloadUrl;
+      dl.target = '_blank';
+      dl.rel = 'noopener noreferrer';
+      dl.setAttribute('download', video.name);
+      dl.title = 'Baixar vídeo';
+      dl.append(createDownloadSvg(15));
+      dl.addEventListener('click', (e) => e.stopPropagation());
+
+      bar.append(nameEl, dl);
+      card.append(thumb, bar);
+
+      card.addEventListener('click', () => openLightbox(state.videos, index));
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openLightbox(state.videos, index);
+        }
+      });
+
+      gridEl.append(card);
+    });
+  }
+
   async function loadAlbum(apiEndpoint) {
     clearInterval(state.carouselTimer);
     state.photos = [];
+    state.videos = [];
+    state.lightboxItems = [];
     state.nextPageToken = '';
     state.currentApiUrl = apiEndpoint;
 
@@ -675,6 +769,15 @@
           ? '1 foto'
           : `${initialCount} fotos`;
       submeta.append(photoCountPill);
+
+      const videos = data.videos || [];
+      if (videos.length > 0) {
+        const vidCountPill = document.createElement('span');
+        vidCountPill.className = 'pill';
+        vidCountPill.textContent =
+          videos.length === 1 ? '1 vídeo' : `${videos.length} vídeos`;
+        submeta.append(vidCountPill);
+      }
 
       if ((data.folders || []).length > 0) {
         const fPill = document.createElement('span');
@@ -763,73 +866,161 @@
         rootEl.append(subSec);
       }
 
-      // Photos grid
+      // Media tabs: Fotos | Vídeos
       const photos = data.photos || [];
-      if (photos.length === 0 && (data.folders || []).length === 0) {
+      state.videos = videos;
+
+      if (
+        photos.length === 0 &&
+        videos.length === 0 &&
+        (data.folders || []).length === 0
+      ) {
         const empty = document.createElement('div');
         empty.className = 'state-card';
         const eh2 = document.createElement('h2');
-        eh2.textContent = 'Nenhuma foto nesta pasta ainda';
+        eh2.textContent = 'Nenhum arquivo nesta pasta ainda';
         const ep = document.createElement('p');
         ep.textContent =
-          'Assim que as imagens forem enviadas para esta pasta no Google Drive, elas aparecerão aqui automaticamente.';
+          'Assim que as fotos ou vídeos forem enviados para esta pasta no Google Drive, eles aparecerão aqui automaticamente.';
         empty.append(eh2, ep);
         rootEl.append(empty);
         return;
       }
 
-      if (photos.length > 0) {
-        const grid = document.createElement('section');
-        grid.className = 'photos-grid';
-        rootEl.append(grid);
-        appendPhotosToGrid(grid, photos);
+      if (photos.length > 0 || videos.length > 0) {
+        const tabsNav = document.createElement('div');
+        tabsNav.className = 'media-tabs';
+        tabsNav.setAttribute('role', 'tablist');
 
-        state.nextPageToken = data.nextPageToken || '';
+        const photosTabBtn = document.createElement('button');
+        photosTabBtn.type = 'button';
+        photosTabBtn.className = 'media-tab';
+        photosTabBtn.setAttribute('role', 'tab');
+        const photosTabCount = document.createElement('span');
+        photosTabCount.className = 'media-tab-count';
+        photosTabCount.textContent = data.nextPageToken
+          ? `${photos.length}+`
+          : String(photos.length);
+        photosTabBtn.append('Fotos', photosTabCount);
 
-        if (state.nextPageToken) {
-          const wrap = document.createElement('div');
-          wrap.className = 'load-more-wrap';
-          const moreBtn = document.createElement('button');
-          moreBtn.type = 'button';
-          moreBtn.className = 'btn btn-outline';
-          moreBtn.textContent = 'Carregar mais fotos';
+        const divider = document.createElement('span');
+        divider.className = 'media-tab-sep';
+        divider.setAttribute('aria-hidden', 'true');
+        divider.textContent = '|';
 
-          moreBtn.addEventListener('click', async () => {
-            if (state.loadingMore || !state.nextPageToken) return;
-            state.loadingMore = true;
-            moreBtn.disabled = true;
-            moreBtn.textContent = 'Carregando...';
-            try {
-              const nextRes = await fetch(
-                `${state.currentApiUrl}?pageToken=${encodeURIComponent(state.nextPageToken)}`
-              );
-              const nextData = await nextRes.json();
-              if (nextRes.ok && Array.isArray(nextData.photos)) {
-                appendPhotosToGrid(grid, nextData.photos);
-                state.nextPageToken = nextData.nextPageToken || '';
-                const total = state.photos.length;
-                photoCountPill.textContent = state.nextPageToken
-                  ? `${total}+ fotos`
-                  : `${total} fotos`;
-                if (!state.nextPageToken) {
-                  wrap.remove();
-                } else {
-                  moreBtn.disabled = false;
-                  moreBtn.textContent = 'Carregar mais fotos';
+        const videosTabBtn = document.createElement('button');
+        videosTabBtn.type = 'button';
+        videosTabBtn.className = 'media-tab';
+        videosTabBtn.setAttribute('role', 'tab');
+        const videosTabCount = document.createElement('span');
+        videosTabCount.className = 'media-tab-count';
+        videosTabCount.textContent = String(videos.length);
+        videosTabBtn.append('Vídeos', videosTabCount);
+
+        tabsNav.append(photosTabBtn, divider, videosTabBtn);
+        rootEl.append(tabsNav);
+
+        // Photos panel
+        const photosPanel = document.createElement('div');
+        photosPanel.className = 'media-panel';
+
+        if (photos.length > 0) {
+          const grid = document.createElement('section');
+          grid.className = 'photos-grid';
+          photosPanel.append(grid);
+          appendPhotosToGrid(grid, photos);
+
+          state.nextPageToken = data.nextPageToken || '';
+
+          if (state.nextPageToken) {
+            const wrap = document.createElement('div');
+            wrap.className = 'load-more-wrap';
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.className = 'btn btn-outline';
+            moreBtn.textContent = 'Carregar mais fotos';
+
+            moreBtn.addEventListener('click', async () => {
+              if (state.loadingMore || !state.nextPageToken) return;
+              state.loadingMore = true;
+              moreBtn.disabled = true;
+              moreBtn.textContent = 'Carregando...';
+              try {
+                const nextRes = await fetch(
+                  `${state.currentApiUrl}?pageToken=${encodeURIComponent(state.nextPageToken)}`
+                );
+                const nextData = await nextRes.json();
+                if (nextRes.ok && Array.isArray(nextData.photos)) {
+                  appendPhotosToGrid(grid, nextData.photos);
+                  state.nextPageToken = nextData.nextPageToken || '';
+                  const total = state.photos.length;
+                  photoCountPill.textContent = state.nextPageToken
+                    ? `${total}+ fotos`
+                    : `${total} fotos`;
+                  photosTabCount.textContent = state.nextPageToken
+                    ? `${total}+`
+                    : String(total);
+                  if (!state.nextPageToken) {
+                    wrap.remove();
+                  } else {
+                    moreBtn.disabled = false;
+                    moreBtn.textContent = 'Carregar mais fotos';
+                  }
                 }
+              } catch {
+                showToast('Erro ao carregar mais fotos.');
+                moreBtn.disabled = false;
+                moreBtn.textContent = 'Carregar mais fotos';
+              } finally {
+                state.loadingMore = false;
               }
-            } catch {
-              showToast('Erro ao carregar mais fotos.');
-              moreBtn.disabled = false;
-              moreBtn.textContent = 'Carregar mais fotos';
-            } finally {
-              state.loadingMore = false;
-            }
-          });
+            });
 
-          wrap.append(moreBtn);
-          rootEl.append(wrap);
+            wrap.append(moreBtn);
+            photosPanel.append(wrap);
+          }
+        } else {
+          const emptyP = document.createElement('div');
+          emptyP.className = 'state-card';
+          emptyP.innerHTML =
+            '<h2>Nenhuma foto neste álbum</h2><p>Este evento possui apenas vídeos disponíveis na aba Vídeos.</p>';
+          photosPanel.append(emptyP);
         }
+
+        // Videos panel
+        const videosPanel = document.createElement('div');
+        videosPanel.className = 'media-panel';
+
+        if (videos.length > 0) {
+          const vGrid = document.createElement('section');
+          vGrid.className = 'videos-grid';
+          videosPanel.append(vGrid);
+          renderVideosGrid(vGrid, videos);
+        } else {
+          const emptyV = document.createElement('div');
+          emptyV.className = 'state-card';
+          emptyV.innerHTML =
+            '<h2>Nenhum vídeo neste álbum</h2><p>Quando houver vídeos na pasta deste evento no Google Drive, eles aparecerão aqui.</p>';
+          videosPanel.append(emptyV);
+        }
+
+        rootEl.append(photosPanel, videosPanel);
+
+        function setActiveTab(tab) {
+          const isPhotos = tab === 'photos';
+          photosTabBtn.classList.toggle('is-active', isPhotos);
+          videosTabBtn.classList.toggle('is-active', !isPhotos);
+          photosTabBtn.setAttribute('aria-selected', String(isPhotos));
+          videosTabBtn.setAttribute('aria-selected', String(!isPhotos));
+          photosPanel.classList.toggle('hidden', !isPhotos);
+          videosPanel.classList.toggle('hidden', isPhotos);
+        }
+
+        photosTabBtn.addEventListener('click', () => setActiveTab('photos'));
+        videosTabBtn.addEventListener('click', () => setActiveTab('videos'));
+
+        // Abre direto em Vídeos se o álbum só tiver vídeos
+        setActiveTab(photos.length === 0 && videos.length > 0 ? 'videos' : 'photos');
       }
 
       // Se veio do carrossel (?foto=ID), abre direto o Lightbox naquela foto!
@@ -841,17 +1032,18 @@
           (p) => p.id === requestedPhotoId
         );
         if (foundIdx !== -1) {
-          openLightbox(foundIdx);
+          openLightbox(state.photos, foundIdx);
         } else {
           state.photos.unshift({
             id: requestedPhotoId,
+            type: 'photo',
             name: `${data.title} — Foto em destaque`,
             thumbUrl: `https://drive.google.com/thumbnail?id=${encodeURIComponent(requestedPhotoId)}&sz=w800`,
             fullUrl: `https://drive.google.com/thumbnail?id=${encodeURIComponent(requestedPhotoId)}&sz=w2000`,
             downloadUrl: `https://drive.google.com/uc?export=download&id=${encodeURIComponent(requestedPhotoId)}`,
             viewUrl: `https://drive.google.com/file/d/${encodeURIComponent(requestedPhotoId)}/view`,
           });
-          openLightbox(0);
+          openLightbox(state.photos, 0);
         }
       }
     } catch (err) {
@@ -865,49 +1057,70 @@
   }
 
   /* ==================== LIGHTBOX ==================== */
-  function showLightboxPhoto(index) {
-    if (state.photos.length === 0) return;
-    const wrapped = (index + state.photos.length) % state.photos.length;
+  function showLightboxItem(index) {
+    const items = state.lightboxItems;
+    if (!items || items.length === 0) return;
+    const wrapped = (index + items.length) % items.length;
     state.lightboxIndex = wrapped;
-    const photo = state.photos[wrapped];
+    const item = items[wrapped];
+    const isVideo = item.type === 'video';
 
-    lbCounter.textContent = `${wrapped + 1} / ${state.photos.length}`;
-    lbFilename.textContent = photo.name;
-    lbDownload.href = photo.downloadUrl;
-    lbDownload.setAttribute('download', photo.name);
-    lbOpenDrive.href = photo.viewUrl;
+    lbCounter.textContent = `${wrapped + 1} / ${items.length}`;
+    lbFilename.textContent = item.name;
+    lbDownload.href = item.downloadUrl;
+    lbDownload.setAttribute('download', item.name);
+    if (lbDownloadLabel) {
+      lbDownloadLabel.textContent = isVideo ? 'Baixar vídeo' : 'Baixar foto';
+    }
+    lbOpenDrive.href = item.viewUrl;
 
-    lbLoading.classList.remove('hidden');
-    lbImg.style.opacity = '0.3';
-    delete lbImg.dataset.fallbackTried;
-    lbImg.alt = photo.name;
-    lbImg.src = photo.fullUrl;
-
-    lbImg.onload = () => {
+    if (isVideo) {
+      lbImg.classList.add('hidden');
+      lbImg.src = '';
       lbLoading.classList.add('hidden');
-      lbImg.style.opacity = '1';
-    };
-    lbImg.onerror = () => {
-      if (!lbImg.dataset.fallbackTried) {
-        lbImg.dataset.fallbackTried = '1';
-        lbImg.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(photo.id)}=w2000`;
-      } else {
+      lbVideo.classList.remove('hidden');
+      lbVideo.src = item.previewUrl;
+    } else {
+      lbVideo.classList.add('hidden');
+      lbVideo.src = '';
+      lbImg.classList.remove('hidden');
+
+      lbLoading.classList.remove('hidden');
+      lbImg.style.opacity = '0.3';
+      delete lbImg.dataset.fallbackTried;
+      lbImg.alt = item.name;
+      lbImg.src = item.fullUrl;
+
+      lbImg.onload = () => {
         lbLoading.classList.add('hidden');
         lbImg.style.opacity = '1';
-      }
-    };
+      };
+      lbImg.onerror = () => {
+        if (!lbImg.dataset.fallbackTried) {
+          lbImg.dataset.fallbackTried = '1';
+          lbImg.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(item.id)}=w2000`;
+        } else {
+          lbLoading.classList.add('hidden');
+          lbImg.style.opacity = '1';
+        }
+      };
+    }
   }
 
-  function openLightbox(index) {
+  function openLightbox(items, index) {
+    state.lightboxItems = items || [];
     lightbox.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
-    showLightboxPhoto(index);
+    showLightboxItem(index);
   }
 
   function closeLightbox() {
     lightbox.classList.add('hidden');
     document.body.style.overflow = '';
     lbImg.src = '';
+    lbVideo.src = '';
+    lbVideo.classList.add('hidden');
+    lbImg.classList.remove('hidden');
     state.lightboxIndex = -1;
     if (window.location.search.includes('foto=')) {
       const url = new URL(window.location.href);
@@ -918,10 +1131,10 @@
 
   lbClose.addEventListener('click', closeLightbox);
   lbPrev.addEventListener('click', () =>
-    showLightboxPhoto(state.lightboxIndex - 1)
+    showLightboxItem(state.lightboxIndex - 1)
   );
   lbNext.addEventListener('click', () =>
-    showLightboxPhoto(state.lightboxIndex + 1)
+    showLightboxItem(state.lightboxIndex + 1)
   );
   lbStage.addEventListener('click', (e) => {
     if (e.target === lbStage) closeLightbox();
@@ -930,8 +1143,8 @@
   document.addEventListener('keydown', (e) => {
     if (lightbox.classList.contains('hidden')) return;
     if (e.key === 'Escape') closeLightbox();
-    else if (e.key === 'ArrowLeft') showLightboxPhoto(state.lightboxIndex - 1);
-    else if (e.key === 'ArrowRight') showLightboxPhoto(state.lightboxIndex + 1);
+    else if (e.key === 'ArrowLeft') showLightboxItem(state.lightboxIndex - 1);
+    else if (e.key === 'ArrowRight') showLightboxItem(state.lightboxIndex + 1);
   });
 
   let touchStartX = 0;
@@ -948,8 +1161,8 @@
       if (e.changedTouches.length !== 1) return;
       const dx = e.changedTouches[0].clientX - touchStartX;
       if (Math.abs(dx) > 50) {
-        if (dx < 0) showLightboxPhoto(state.lightboxIndex + 1);
-        else showLightboxPhoto(state.lightboxIndex - 1);
+        if (dx < 0) showLightboxItem(state.lightboxIndex + 1);
+        else showLightboxItem(state.lightboxIndex - 1);
       }
     },
     { passive: true }

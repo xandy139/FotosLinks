@@ -505,6 +505,7 @@ async function handleGalleryApi(req, res, pathname, url) {
             (Number(customLink.clicks) || 0) + (shouldCount ? 1 : 0),
           folders: contents.folders,
           photos: contents.photos,
+          videos: contents.videos || [],
           nextPageToken: contents.nextPageToken,
         });
       }
@@ -539,6 +540,7 @@ async function handleGalleryApi(req, res, pathname, url) {
         clicks,
         folders: contents.folders,
         photos: contents.photos,
+        videos: contents.videos || [],
         nextPageToken: contents.nextPageToken,
       });
     } catch (err) {
@@ -583,6 +585,7 @@ async function handleGalleryApi(req, res, pathname, url) {
         clicks,
         folders: contents.folders,
         photos: contents.photos,
+        videos: contents.videos || [],
         nextPageToken: contents.nextPageToken,
       });
     } catch (err) {
