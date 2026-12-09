@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Drive Links — Painel Administrativo</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <!-- Tela de Login -->
+  <main id="login-view" class="auth-shell hidden">
+    <section class="auth-card">
+      <div class="brand brand-center">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Drive Links</h1>
+          <p class="subtitle">Acesse o painel para gerenciar seus links personalizados</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="form-stack" autocomplete="on">
+        <div class="field">
+          <label for="login-username">Usuário</label>
+          <input id="login-username" name="username" type="text" required autocomplete="username" placeholder="admin" />
+        </div>
+        <div class="field">
+          <label for="login-password">Senha</label>
+          <input id="login-password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••" />
+        </div>
+        <p id="login-error" class="alert alert-error hidden" role="alert"></p>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">Entrar no painel</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Painel Principal -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            </svg>
+          </div>
+          <div>
+            <span class="brand-title">Drive Links</span>
+            <span class="brand-sub">Links personalizados para o Google Drive</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="storage-pill" class="storage-pill hidden"></span>
+          <span id="current-user" class="user-pill"></span>
+          <button id="logout-btn" type="button" class="btn btn-ghost">Sair</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-grid">
+      <p id="storage-warning" class="alert alert-warning hidden" role="alert"></p>
+
+      <!-- Formulário de criação -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Novo link personalizado</h2>
+          <p>Cadastre a pasta do Google Drive e escolha um nome fácil de compartilhar.</p>
+        </div>
+
+        <form id="create-form" class="form-stack">
+          <div class="form-row">
+            <div class="field">
+              <label for="create-slug">Nome personalizado</label>
+              <input
+                id="create-slug"
+                name="slug"
+                type="text"
+                required
+                placeholder="ex: fotos-casamento"
+                autocomplete="off"
+              />
+              <p class="field-hint">
+                Link gerado: <code id="slug-preview"></code>
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="create-title">Descrição <span class="optional">(opcional)</span></label>
+              <input
+                id="create-title"
+                name="title"
+                type="text"
+                maxlength="120"
+                placeholder="ex: Pasta de fotos dos clientes"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="create-url">Link da pasta compartilhada do Google Drive</label>
+            <input
+              id="create-url"
+              name="target_url"
+              type="url"
+              required
+              placeholder="https://drive.google.com/drive/folders/..."
+              autocomplete="off"
+            />
+            <p class="field-hint">
+              Lembre-se de configurar a pasta no Drive como <strong>Qualquer pessoa com o link</strong>.
+            </p>
+          </div>
+
+          <p id="create-error" class="alert alert-error hidden" role="alert"></p>
+
+          <div class="form-actions">
+            <button id="create-submit" type="submit" class="btn btn-primary">
+              Criar link personalizado
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Lista de links -->
+      <section class="card">
+        <div class="list-header">
+          <div>
+            <h2>Links cadastrados <span id="links-count" class="count-badge">0</span></h2>
+            <p>Copie o link personalizado para enviar ou edite o destino quando precisar.</p>
+          </div>
+
+          <div class="search-wrap">
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Buscar por nome ou descrição..."
+              aria-label="Buscar links"
+            />
+          </div>
+        </div>
+
+        <div id="links-empty" class="empty-state hidden">
+          <p class="empty-title">Nenhum link cadastrado ainda</p>
+          <p class="empty-sub">Crie o seu primeiro link personalizado no formulário acima.</p>
+        </div>
+
+        <div id="links-list" class="links-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal de Edição -->
+  <div id="edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="edit-modal-title">Editar link personalizado</h3>
+        <button id="edit-close" type="button" class="icon-btn" aria-label="Fechar">&times;</button>
+      </div>
+
+      <form id="edit-form" class="form-stack">
+        <input id="edit-id" type="hidden" />
+
+        <div class="field">
+          <label for="edit-slug">Nome personalizado</label>
+          <input id="edit-slug" type="text" required autocomplete="off" />
+          <p class="field-hint">
+            Link gerado: <code id="edit-slug-preview"></code>
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="edit-title">Descrição <span class="optional">(opcional)</span></label>
+          <input id="edit-title" type="text" maxlength="120" autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="edit-url">Link da pasta do Google Drive</label>
+          <input id="edit-url" type="url" required autocomplete="off" />
+        </div>
+
+        <label class="checkbox-field">
+          <input id="edit-active" type="checkbox" />
+          <span>Link ativo (desmarque para pausar o redirecionamento temporariamente)</span>
+        </label>
+
+        <p id="edit-error" class="alert alert-error hidden" role="alert"></p>
+
+        <div class="modal-actions">
+          <button id="edit-cancel" type="button" class="btn btn-ghost">Cancelar</button>
+          <button id="edit-submit" type="submit" class="btn btn-primary">Salvar alterações</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast de feedback -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

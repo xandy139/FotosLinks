@@ -1,0 +1,17 @@
+{
+  "name": "drive-links",
+  "version": "1.0.0",
+  "description": "Links personalizados para pastas compartilhadas do Google Drive (JSON + Vercel)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  }
+}
