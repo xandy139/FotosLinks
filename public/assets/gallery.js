@@ -404,9 +404,6 @@
 
       const heading = document.createElement('div');
       heading.className = 'section-heading';
-      const kicker = document.createElement('span');
-      kicker.className = 'section-kicker';
-      kicker.textContent = 'Acervo Fotográfico';
       const h2 = document.createElement('h2');
       h2.textContent = 'Todos os Eventos';
       const sub = document.createElement('p');
@@ -414,7 +411,7 @@
         data.albums.length === 1
           ? '1 álbum disponível para visualização e download'
           : `${data.albums.length} álbuns disponíveis para visualização e download`;
-      heading.append(kicker, h2, sub);
+      heading.append(h2, sub);
 
       const searchBox = document.createElement('div');
       searchBox.className = 'hero-search';
