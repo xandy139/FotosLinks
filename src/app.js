@@ -19,6 +19,7 @@ import {
   hasDriveApiKey,
   listSubfoldersWithCovers,
   listFolderContents,
+  listFolderPreviewPhotos,
   getFolderMetadata,
   getFolderCoverId,
   buildThumbUrl,
@@ -67,6 +68,14 @@ const STATIC_FILES = {
   '/assets/gallery.js': {
     file: 'assets/gallery.js',
     type: 'application/javascript; charset=utf-8',
+  },
+  '/assets/igreja-cruz.jpg': {
+    file: 'assets/igreja-cruz.jpg',
+    type: 'image/jpeg',
+  },
+  '/assets/igreja-nave.jpg': {
+    file: 'assets/igreja-nave.jpg',
+    type: 'image/jpeg',
   },
 };
 
@@ -341,6 +350,21 @@ async function buildHomePayload() {
     });
   }
 
+  // Build featured carousel from the latest album (albums[0])
+  let featured = null;
+  if (albums.length > 0 && apiKeyConfigured) {
+    const latest = albums[0];
+    if (latest.folderId) {
+      const previewPhotos = await listFolderPreviewPhotos(latest.folderId, 8);
+      if (previewPhotos.length > 0) {
+        featured = {
+          album: latest,
+          photos: previewPhotos,
+        };
+      }
+    }
+  }
+
   return {
     siteName: store.settings.siteName,
     siteSubtitle: store.settings.siteSubtitle,
@@ -348,6 +372,7 @@ async function buildHomePayload() {
     hasRootFolder: Boolean(rootFolderId),
     rootDriveUrl: store.settings.rootFolderUrl || '',
     driveError,
+    featured,
     albums,
   };
 }
@@ -860,9 +885,13 @@ export async function handleRequest(req, res) {
       } catch {
         // fallback defaults
       }
+      const proto = isSecureRequest(req) ? 'https' : 'http';
+      const host = req.headers.host || 'localhost';
+      const origin = config.baseUrl || `${proto}://${host}`;
       const html = renderGalleryHtml({
         title: siteName,
         description: siteSubtitle,
+        ogImage: `${origin}/assets/igreja-cruz.jpg`,
         siteName,
       });
       return sendHtml(res, 200, method === 'HEAD' ? '' : html);

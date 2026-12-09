@@ -51,16 +51,21 @@ body {
   display: grid;
   place-items: center;
   padding: 24px;
+  position: relative;
+  background:
+    linear-gradient(135deg, rgba(18, 30, 48, 0.84), rgba(38, 28, 18, 0.78)),
+    url('/assets/igreja-cruz.jpg') center 22% / cover no-repeat;
 }
 
 .auth-card {
   width: 100%;
   max-width: 420px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 18px;
   padding: 32px;
-  box-shadow: var(--shadow);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
 }
 
 .brand {

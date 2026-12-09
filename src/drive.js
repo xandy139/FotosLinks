@@ -148,10 +148,113 @@ export async function getFolderCoverId(folderId) {
       includeItemsFromAllDrives: 'true',
     });
     const data = await driveFetch(`?${params.toString()}`);
-    const id = data.files?.[0]?.id || '';
+    let id = data.files?.[0]?.id || '';
+
+    // Fallback: if folder only has subfolders, grab cover from first subfolder
+    if (!id) {
+      const subQ = `'${escapeDriveQuery(
+        folderId
+      )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+      const subParams = new URLSearchParams({
+        q: subQ,
+        pageSize: '1',
+        orderBy: 'createdTime desc',
+        fields: 'files(id)',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+      });
+      const subData = await driveFetch(`?${subParams.toString()}`);
+      const subId = subData.files?.[0]?.id;
+      if (subId) {
+        const subImgQ = `'${escapeDriveQuery(
+          subId
+        )}' in parents and mimeType contains 'image/' and trashed = false`;
+        const subImgParams = new URLSearchParams({
+          q: subImgQ,
+          pageSize: '1',
+          orderBy: 'createdTime asc',
+          fields: 'files(id)',
+          supportsAllDrives: 'true',
+          includeItemsFromAllDrives: 'true',
+        });
+        const subImgData = await driveFetch(`?${subImgParams.toString()}`);
+        id = subImgData.files?.[0]?.id || '';
+      }
+    }
+
     return setCached(cacheKey, id);
   } catch {
     return '';
+  }
+}
+
+export async function listFolderPreviewPhotos(folderId, limit = 8) {
+  if (!folderId) return [];
+  const cacheKey = `preview:${folderId}:${limit}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const mapFiles = (files) =>
+    (files || []).map((file) => ({
+      id: String(file.id),
+      name: String(file.name || 'Foto'),
+      thumbUrl: buildThumbUrl(file.id, 1000),
+      heroUrl: buildThumbUrl(file.id, 1600),
+      fullUrl: buildThumbUrl(file.id, 2000),
+      downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
+      viewUrl: buildDriveFileViewUrl(file.id),
+    }));
+
+  try {
+    const q = `'${escapeDriveQuery(
+      folderId
+    )}' in parents and mimeType contains 'image/' and trashed = false`;
+    const params = new URLSearchParams({
+      q,
+      pageSize: String(limit),
+      orderBy: 'name asc',
+      fields: 'files(id,name,webContentLink)',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    const data = await driveFetch(`?${params.toString()}`);
+    let photos = mapFiles(data.files);
+
+    // Fallback to first subfolder if event folder only has nested folders
+    if (photos.length === 0) {
+      const subQ = `'${escapeDriveQuery(
+        folderId
+      )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+      const subParams = new URLSearchParams({
+        q: subQ,
+        pageSize: '1',
+        orderBy: 'createdTime desc',
+        fields: 'files(id)',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+      });
+      const subData = await driveFetch(`?${subParams.toString()}`);
+      const subId = subData.files?.[0]?.id;
+      if (subId) {
+        const subImgQ = `'${escapeDriveQuery(
+          subId
+        )}' in parents and mimeType contains 'image/' and trashed = false`;
+        const subImgParams = new URLSearchParams({
+          q: subImgQ,
+          pageSize: String(limit),
+          orderBy: 'name asc',
+          fields: 'files(id,name,webContentLink)',
+          supportsAllDrives: 'true',
+          includeItemsFromAllDrives: 'true',
+        });
+        const subImgData = await driveFetch(`?${subImgParams.toString()}`);
+        photos = mapFiles(subImgData.files);
+      }
+    }
+
+    return setCached(cacheKey, photos);
+  } catch {
+    return [];
   }
 }
 

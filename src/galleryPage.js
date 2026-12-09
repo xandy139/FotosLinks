@@ -30,6 +30,9 @@ export function renderGalleryHtml({
   <meta property="og:site_name" content="${safeSite}" />
   <meta property="og:title" content="${safeTitle}" />
   <meta property="og:description" content="${safeDesc}" />${ogImageTag}
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/gallery.css" />
 </head>
 <body>
@@ -37,7 +40,7 @@ export function renderGalleryHtml({
     <div class="container header-inner">
       <a href="/" class="brand-link" id="brand-home">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
             <circle cx="12" cy="13" r="3"/>
           </svg>
@@ -48,12 +51,13 @@ export function renderGalleryHtml({
         </span>
       </a>
 
-      <div class="header-actions" id="header-actions"></div>
+      <nav class="header-actions" id="header-actions">
+        <a href="/" class="nav-pill" id="nav-albums">Álbuns</a>
+      </nav>
     </div>
   </header>
 
   <main class="container page-main" id="gallery-root">
-    <!-- Conteúdo renderizado dinamicamente por /assets/gallery.js -->
     <div class="loading-shell">
       <div class="spinner" aria-hidden="true"></div>
       <p>Carregando galeria...</p>
@@ -62,8 +66,12 @@ export function renderGalleryHtml({
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span id="footer-site-name">${safeSite}</span>
-      <a href="/admin" class="footer-admin-link">Painel administrativo</a>
+      <div class="footer-brand">
+        <strong id="footer-site-name">${safeSite}</strong>
+        <span class="footer-dot" aria-hidden="true">•</span>
+        <span id="footer-site-sub">${safeDesc}</span>
+      </div>
+      <a href="/admin" class="footer-admin-link">Área administrativa</a>
     </div>
   </footer>
 
