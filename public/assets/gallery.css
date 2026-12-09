@@ -174,152 +174,6 @@ body::after {
   padding-bottom: 68px;
 }
 
-/* ==================== PARISH WELCOME HERO ==================== */
-.parish-hero {
-  position: relative;
-  border-radius: 26px;
-  overflow: hidden;
-  background: #17212f;
-  box-shadow: var(--shadow-lg);
-  margin-bottom: 34px;
-  isolation: isolate;
-}
-
-.parish-hero-bg {
-  position: absolute;
-  inset: 0;
-  background-image: url('/assets/igreja-nave.jpg');
-  background-size: cover;
-  background-position: center 42%;
-  transform: scale(1.03);
-  filter: brightness(0.62) saturate(1.05);
-  z-index: 0;
-}
-
-.parish-hero-scrim {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(108deg, rgba(16, 26, 42, 0.92) 0%, rgba(27, 45, 70, 0.78) 48%, rgba(42, 29, 18, 0.62) 100%),
-    linear-gradient(to top, rgba(12, 16, 24, 0.72) 0%, transparent 45%);
-  z-index: 1;
-}
-
-.parish-hero-inner {
-  position: relative;
-  z-index: 2;
-  padding: 36px 42px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 236px;
-  align-items: center;
-  gap: 36px;
-}
-
-.parish-hero-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  color: #ffffff;
-}
-
-.parish-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #f6d89c;
-  background: rgba(181, 131, 45, 0.22);
-  border: 1px solid rgba(226, 184, 107, 0.42);
-  backdrop-filter: blur(8px);
-  padding: 6px 14px;
-  border-radius: 999px;
-}
-
-.parish-hero-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: clamp(32px, 4.6vw, 50px);
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: -0.02em;
-  color: #ffffff;
-  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
-}
-
-.parish-hero-lead {
-  margin: 0;
-  max-width: 560px;
-  font-size: 15.5px;
-  line-height: 1.6;
-  color: rgba(248, 245, 238, 0.86);
-}
-
-.parish-hero-footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 6px;
-}
-
-.parish-stat-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 44px;
-  padding: 0 16px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(8px);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.parish-portrait-frame {
-  position: relative;
-  border-radius: 20px;
-  padding: 6px;
-  background: linear-gradient(145deg, rgba(226, 184, 107, 0.65), rgba(255, 255, 255, 0.16));
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
-}
-
-.parish-portrait-inner {
-  border-radius: 15px;
-  overflow: hidden;
-  aspect-ratio: 3 / 4;
-  background: #1c1917;
-  position: relative;
-}
-
-.parish-portrait-inner img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 22%;
-  display: block;
-}
-
-.parish-portrait-caption {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 24px 12px 10px;
-  background: linear-gradient(to top, rgba(12, 16, 24, 0.85), transparent);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #f6d89c;
-  text-align: center;
-}
-
 /* ==================== FEATURED HERO CAROUSEL ==================== */
 .featured-hero {
   position: relative;
@@ -1337,11 +1191,6 @@ body::after {
 }
 
 @media (max-width: 980px) {
-  .parish-hero-inner {
-    grid-template-columns: minmax(0, 1fr) 190px;
-    padding: 30px 28px;
-    gap: 24px;
-  }
   .albums-grid,
   .subfolders-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1360,25 +1209,6 @@ body::after {
 @media (max-width: 640px) {
   .container {
     padding: 0 16px;
-  }
-  .parish-hero {
-    border-radius: 20px;
-    margin-bottom: 24px;
-  }
-  .parish-hero-inner {
-    grid-template-columns: 1fr;
-    padding: 24px 20px;
-    gap: 20px;
-  }
-  .parish-portrait-frame {
-    max-width: 210px;
-    margin: 0 auto;
-    display: none;
-  }
-  .parish-hero-bg {
-    background-image: url('/assets/igreja-cruz.jpg');
-    background-position: center 24%;
-    filter: brightness(0.58) saturate(1.08);
   }
   .albums-grid,
   .subfolders-grid {

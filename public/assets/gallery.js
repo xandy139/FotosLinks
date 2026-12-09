@@ -160,76 +160,6 @@
       '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>'
     );
 
-  /* ==================== PARISH WELCOME HERO ==================== */
-  function buildParishHero(data) {
-    const hero = document.createElement('section');
-    hero.className = 'parish-hero';
-
-    const bg = document.createElement('div');
-    bg.className = 'parish-hero-bg';
-    const scrim = document.createElement('div');
-    scrim.className = 'parish-hero-scrim';
-
-    const inner = document.createElement('div');
-    inner.className = 'parish-hero-inner';
-
-    const copy = document.createElement('div');
-    copy.className = 'parish-hero-copy';
-
-    const eyebrow = document.createElement('span');
-    eyebrow.className = 'parish-eyebrow';
-    eyebrow.textContent = '✦ Paróquia Santa Cruz • Pascom';
-
-    const h1 = document.createElement('h1');
-    h1.className = 'parish-hero-title';
-    h1.textContent = data.siteName || 'Fotos Santa Cruz';
-
-    const lead = document.createElement('p');
-    lead.className = 'parish-hero-lead';
-    lead.textContent =
-      data.siteSubtitle ||
-      'Celebrando e registrando os momentos de fé, encontro e comunidade da nossa paróquia.';
-
-    const footer = document.createElement('div');
-    footer.className = 'parish-hero-footer';
-
-    if (data.albums.length > 0) {
-      const primaryBtn = document.createElement('a');
-      primaryBtn.className = 'btn-hero-primary';
-      primaryBtn.href = '#todos-eventos';
-      primaryBtn.textContent = 'Explorar álbuns ↓';
-      footer.append(primaryBtn);
-
-      const stat = document.createElement('span');
-      stat.className = 'parish-stat-pill';
-      stat.textContent =
-        data.albums.length === 1
-          ? '1 evento publicado'
-          : `${data.albums.length} eventos publicados`;
-      footer.append(stat);
-    }
-
-    copy.append(eyebrow, h1, lead, footer);
-
-    // Framed illuminated cross portrait
-    const frame = document.createElement('div');
-    frame.className = 'parish-portrait-frame';
-    const frameInner = document.createElement('div');
-    frameInner.className = 'parish-portrait-inner';
-    const img = document.createElement('img');
-    img.src = '/assets/igreja-cruz.jpg';
-    img.alt = 'Altar e Cruz da Paróquia Santa Cruz';
-    const cap = document.createElement('span');
-    cap.className = 'parish-portrait-caption';
-    cap.textContent = 'Igreja Matriz';
-    frameInner.append(img, cap);
-    frame.append(frameInner);
-
-    inner.append(copy, frame);
-    hero.append(bg, scrim, inner);
-    return hero;
-  }
-
   /* ==================== LATEST EVENT CAROUSEL ==================== */
   function buildFeaturedCarousel(featured) {
     const { album, photos } = featured;
@@ -278,7 +208,7 @@
       ? `✦ Último Evento • ${dateStr}`
       : '✦ Último Evento';
 
-    const title = document.createElement('h2');
+    const title = document.createElement('h1');
     title.className = 'featured-title';
     title.textContent = album.title;
 
@@ -443,9 +373,6 @@
         });
         return;
       }
-
-      // Parish welcome hero with church photos
-      rootEl.append(buildParishHero(data));
 
       // Featured latest-event carousel
       if (data.featured && data.featured.photos?.length > 0) {
