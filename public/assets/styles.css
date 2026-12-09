@@ -91,6 +91,43 @@ body {
   flex-shrink: 0;
 }
 
+.brand-icon-paroquia {
+  width: 58px;
+  height: 46px;
+  padding: 4px 5px;
+  background: linear-gradient(140deg, #1b3556 0%, #24466f 65%, #31537d 100%);
+  color: #f8e5be;
+  border: 1px solid rgba(226, 184, 107, 0.45);
+}
+
+.paroquia-admin {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.paroquia-admin path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: drawAdminParoquia 3s cubic-bezier(0.35, 0, 0.25, 1) forwards;
+}
+
+@keyframes drawAdminParoquia {
+  from {
+    stroke-dashoffset: 1000;
+    opacity: 0.4;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
 .auth-card h1 {
   margin: 4px 0 4px;
   font-size: 22px;
