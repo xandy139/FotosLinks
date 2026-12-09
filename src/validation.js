@@ -1,5 +1,6 @@
 const RESERVED_SLUGS = new Set([
   'admin',
+  'album',
   'api',
   'assets',
   'static',
@@ -86,19 +87,55 @@ export function validateDriveUrl(raw) {
   return { ok: true, value: parsed.toString() };
 }
 
-export function validateTitle(raw) {
+export function validateTitle(raw, maxLen = 120) {
   if (raw === undefined || raw === null) {
     return { ok: true, value: '' };
   }
   if (typeof raw !== 'string') {
-    return { ok: false, error: 'O título deve ser um texto.' };
+    return { ok: false, error: 'O texto informado é inválido.' };
   }
   const trimmed = raw.trim();
-  if (trimmed.length > 120) {
+  if (trimmed.length > maxLen) {
     return {
       ok: false,
-      error: 'O título deve ter no máximo 120 caracteres.',
+      error: `O texto deve ter no máximo ${maxLen} caracteres.`,
     };
   }
   return { ok: true, value: trimmed };
+}
+
+export function validateLinkMode(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: 'gallery' };
+  }
+  if (raw === 'gallery' || raw === 'redirect') {
+    return { ok: true, value: raw };
+  }
+  return { ok: false, error: 'Modo inválido. Use "gallery" ou "redirect".' };
+}
+
+export function extractDriveFolderId(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Raw Drive folder ID
+  if (/^[a-zA-Z0-9_-]{10,}$/.test(trimmed) && !trimmed.includes('http')) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const folderMatch = parsed.pathname.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+    if (folderMatch) return folderMatch[1];
+
+    const idParam = parsed.searchParams.get('id');
+    if (idParam && /^[a-zA-Z0-9_-]{10,}$/.test(idParam)) {
+      return idParam;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }

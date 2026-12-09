@@ -2,8 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import {
+  readStore,
+  getSettings,
+  updateSettings,
   listLinks,
   getActiveLinkBySlug,
+  incrementFolderClick,
   createLink,
   updateLink,
   deleteLink,
@@ -11,6 +15,18 @@ import {
   DuplicateSlugError,
   StorageConfigError,
 } from './store.js';
+import {
+  hasDriveApiKey,
+  listSubfoldersWithCovers,
+  listFolderContents,
+  getFolderMetadata,
+  getFolderCoverId,
+  buildThumbUrl,
+  buildDriveFolderUrl,
+  clearDriveCache,
+  DriveApiError,
+} from './drive.js';
+import { renderGalleryHtml } from './galleryPage.js';
 import {
   verifyCredentials,
   createSessionToken,
@@ -27,6 +43,8 @@ import {
   validateSlug,
   validateDriveUrl,
   validateTitle,
+  validateLinkMode,
+  extractDriveFolderId,
 } from './validation.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -40,6 +58,14 @@ const STATIC_FILES = {
   },
   '/assets/app.js': {
     file: 'assets/app.js',
+    type: 'application/javascript; charset=utf-8',
+  },
+  '/assets/gallery.css': {
+    file: 'assets/gallery.css',
+    type: 'text/css; charset=utf-8',
+  },
+  '/assets/gallery.js': {
+    file: 'assets/gallery.js',
     type: 'application/javascript; charset=utf-8',
   },
 };
@@ -56,6 +82,16 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(body);
 }
 
+function sendHtml(res, status, html, extraHeaders = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
+  });
+  res.end(html);
+}
+
 function sendNotFoundPage(res, slug) {
   const safeSlug = String(slug || '').replace(/[<>&"']/g, '');
   const html = `<!doctype html>
@@ -63,7 +99,7 @@ function sendNotFoundPage(res, slug) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Link não encontrado</title>
+  <title>Álbum não encontrado</title>
   <style>
     body {
       margin: 0;
@@ -71,55 +107,62 @@ function sendNotFoundPage(res, slug) {
       display: grid;
       place-items: center;
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
+      background: #fafaf9;
+      color: #1c1917;
       padding: 24px;
     }
     .card {
       max-width: 440px;
       width: 100%;
       background: #ffffff;
-      border: 1px solid #e2e8f0;
+      border: 1px solid #e7e5e4;
       border-radius: 16px;
       padding: 32px;
       text-align: center;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+      box-shadow: 0 10px 30px rgba(28, 25, 23, 0.06);
     }
     .code {
       display: inline-block;
       font-size: 13px;
       font-weight: 600;
-      color: #dc2626;
+      color: #b91c1c;
       background: #fef2f2;
       padding: 4px 10px;
       border-radius: 999px;
       margin-bottom: 12px;
     }
     h1 { margin: 0 0 10px; font-size: 22px; }
-    p { margin: 0; color: #475569; line-height: 1.5; font-size: 15px; }
+    p { margin: 0 0 20px; color: #57534e; line-height: 1.5; font-size: 15px; }
     code {
-      background: #f1f5f9;
+      background: #f5f5f4;
       padding: 2px 6px;
       border-radius: 6px;
-      color: #0f172a;
+      color: #1c1917;
     }
+    a.btn {
+      display: inline-block;
+      background: #1d4ed8;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 10px 18px;
+      border-radius: 10px;
+    }
+    a.btn:hover { background: #1e40af; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="code">404</div>
-    <h1>Link não encontrado</h1>
-    <p>O link personalizado <code>/${safeSlug}</code> não existe ou foi desativado.</p>
+    <h1>Álbum não encontrado</h1>
+    <p>O link <code>/${safeSlug}</code> não existe ou foi desativado.</p>
+    <a href="/" class="btn">← Ver todos os álbuns</a>
   </div>
 </body>
 </html>`;
 
-  res.writeHead(404, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  });
-  res.end(html);
+  sendHtml(res, 404, html, { 'Cache-Control': 'no-store' });
 }
 
 function readJsonBody(req) {
@@ -183,19 +226,287 @@ function parseLinkId(pathname) {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function handleStoreError(res, err, fallbackMessage) {
+function handleKnownError(res, err, fallbackMessage) {
   if (err instanceof DuplicateSlugError) {
     return sendJson(res, 409, { error: err.message });
   }
   if (err instanceof StorageConfigError) {
     return sendJson(res, 503, { error: err.message });
   }
+  if (err instanceof DriveApiError) {
+    return sendJson(res, err.statusCode || 502, { error: err.message });
+  }
   console.error(fallbackMessage, err);
   return sendJson(res, 500, { error: fallbackMessage });
 }
 
-async function handleApi(req, res, pathname) {
+async function resolveRootSubfolderBySlug(store, slug) {
+  const rootFolderId = extractDriveFolderId(store.settings.rootFolderUrl);
+  if (!rootFolderId || !hasDriveApiKey()) return null;
+
+  try {
+    const subfolders = await listSubfoldersWithCovers(rootFolderId);
+    return (
+      subfolders.find(
+        (sf) =>
+          sf.autoSlug.toLowerCase() === slug.toLowerCase() ||
+          sf.folderId === slug
+      ) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function buildHomePayload() {
+  const store = await readStore();
+  const rootFolderId = extractDriveFolderId(store.settings.rootFolderUrl);
+  const apiKeyConfigured = hasDriveApiKey();
+
+  const activeLinks = store.links.filter((l) => l.active);
+  const linksByFolderId = new Map();
+  for (const link of activeLinks) {
+    const fid = extractDriveFolderId(link.target_url);
+    if (fid && !linksByFolderId.has(fid)) {
+      linksByFolderId.set(fid, link);
+    }
+  }
+
+  const albums = [];
+  const includedFolderIds = new Set();
+  let driveError = '';
+
+  if (rootFolderId && apiKeyConfigured) {
+    try {
+      const subfolders = await listSubfoldersWithCovers(rootFolderId);
+      for (const sf of subfolders) {
+        const customLink = linksByFolderId.get(sf.folderId);
+        if (customLink && !customLink.showInHome) {
+          includedFolderIds.add(sf.folderId);
+          continue;
+        }
+        includedFolderIds.add(sf.folderId);
+        const pathUrl = customLink
+          ? `/${customLink.slug}`
+          : `/${sf.autoSlug}`;
+        const clicks =
+          (Number(customLink?.clicks) || 0) +
+          (Number(store.folderClicks[sf.folderId]) || 0);
+
+        albums.push({
+          id: sf.folderId,
+          folderId: sf.folderId,
+          title: customLink?.title || sf.name,
+          description: sf.description || '',
+          slug: customLink ? customLink.slug : sf.autoSlug,
+          path: pathUrl,
+          mode: customLink?.mode || 'gallery',
+          coverUrl: sf.coverUrl || '',
+          driveUrl: customLink?.target_url || sf.driveUrl,
+          date: sf.createdTime || sf.modifiedTime || customLink?.created_at || '',
+          clicks,
+          source: customLink ? 'custom+root' : 'root',
+        });
+      }
+    } catch (err) {
+      driveError = err.message || 'Não foi possível ler a pasta raiz do Drive.';
+    }
+  }
+
+  // Include standalone public custom links not already in root folder
+  const standaloneLinks = activeLinks.filter((l) => l.showInHome);
+  for (const link of standaloneLinks) {
+    const fid = extractDriveFolderId(link.target_url);
+    if (fid && includedFolderIds.has(fid)) continue;
+
+    let coverUrl = '';
+    if (fid && apiKeyConfigured) {
+      const coverId = await getFolderCoverId(fid);
+      if (coverId) coverUrl = buildThumbUrl(coverId, 900);
+    }
+
+    albums.push({
+      id: `link-${link.id}`,
+      folderId: fid || '',
+      title: link.title || link.slug,
+      description: '',
+      slug: link.slug,
+      path: `/${link.slug}`,
+      mode: link.mode,
+      coverUrl,
+      driveUrl: link.target_url,
+      date: link.created_at,
+      clicks: Number(link.clicks) || 0,
+      source: 'custom',
+    });
+  }
+
+  return {
+    siteName: store.settings.siteName,
+    siteSubtitle: store.settings.siteSubtitle,
+    hasApiKey: apiKeyConfigured,
+    hasRootFolder: Boolean(rootFolderId),
+    rootDriveUrl: store.settings.rootFolderUrl || '',
+    driveError,
+    albums,
+  };
+}
+
+async function handleGalleryApi(req, res, pathname, url) {
   const method = req.method || 'GET';
+  if (method !== 'GET') {
+    return sendJson(res, 405, { error: 'Método não permitido.' });
+  }
+
+  if (pathname === '/api/gallery/home') {
+    try {
+      const payload = await buildHomePayload();
+      return sendJson(res, 200, payload);
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar os álbuns.');
+    }
+  }
+
+  const slugMatch = pathname.match(/^\/api\/gallery\/slug\/([^/]+)$/);
+  if (slugMatch) {
+    let decodedSlug;
+    try {
+      decodedSlug = decodeURIComponent(slugMatch[1]).toLowerCase();
+    } catch {
+      return sendJson(res, 400, { error: 'Link inválido.' });
+    }
+
+    const pageToken = url.searchParams.get('pageToken') || '';
+    const shouldCount =
+      url.searchParams.get('count') === '1' && !pageToken;
+
+    try {
+      const store = await readStore();
+      const customLink =
+        store.links.find((l) => l.active && l.slug === decodedSlug) || null;
+
+      if (customLink) {
+        if (shouldCount) {
+          await getActiveLinkBySlug(decodedSlug, { countClick: true });
+        }
+        const folderId = extractDriveFolderId(customLink.target_url);
+        if (!folderId) {
+          return sendJson(res, 400, {
+            error: 'O link cadastrado não aponta para uma pasta do Google Drive.',
+            driveUrl: customLink.target_url,
+          });
+        }
+
+        const contents = await listFolderContents(folderId, { pageToken });
+        let fallbackTitle = customLink.title;
+        if (!fallbackTitle) {
+          try {
+            const meta = await getFolderMetadata(folderId);
+            fallbackTitle = meta.name;
+          } catch {
+            fallbackTitle = customLink.slug;
+          }
+        }
+
+        return sendJson(res, 200, {
+          siteName: store.settings.siteName,
+          siteSubtitle: store.settings.siteSubtitle,
+          slug: customLink.slug,
+          title: fallbackTitle,
+          folderId,
+          driveUrl: customLink.target_url,
+          clicks:
+            (Number(customLink.clicks) || 0) + (shouldCount ? 1 : 0),
+          folders: contents.folders,
+          photos: contents.photos,
+          nextPageToken: contents.nextPageToken,
+        });
+      }
+
+      const rootSubfolder = await resolveRootSubfolderBySlug(
+        store,
+        decodedSlug
+      );
+      if (!rootSubfolder) {
+        return sendJson(res, 404, { error: 'Álbum não encontrado.' });
+      }
+
+      let clicks = Number(store.folderClicks[rootSubfolder.folderId]) || 0;
+      if (shouldCount) {
+        clicks = await incrementFolderClick(rootSubfolder.folderId);
+      }
+
+      const contents = await listFolderContents(rootSubfolder.folderId, {
+        pageToken,
+      });
+
+      return sendJson(res, 200, {
+        siteName: store.settings.siteName,
+        siteSubtitle: store.settings.siteSubtitle,
+        slug: rootSubfolder.autoSlug,
+        title: rootSubfolder.name,
+        description: rootSubfolder.description,
+        folderId: rootSubfolder.folderId,
+        driveUrl: rootSubfolder.driveUrl,
+        clicks,
+        folders: contents.folders,
+        photos: contents.photos,
+        nextPageToken: contents.nextPageToken,
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar as fotos do álbum.');
+    }
+  }
+
+  const folderMatch = pathname.match(/^\/api\/gallery\/folder\/([a-zA-Z0-9_-]{10,})$/);
+  if (folderMatch) {
+    const folderId = folderMatch[1];
+    const pageToken = url.searchParams.get('pageToken') || '';
+    const shouldCount =
+      url.searchParams.get('count') === '1' && !pageToken;
+
+    try {
+      const store = await readStore();
+      let clicks = Number(store.folderClicks[folderId]) || 0;
+      if (shouldCount) {
+        clicks = await incrementFolderClick(folderId);
+      }
+
+      const [meta, contents] = await Promise.all([
+        getFolderMetadata(folderId).catch(() => ({
+          id: folderId,
+          name: 'Álbum de Fotos',
+          description: '',
+        })),
+        listFolderContents(folderId, { pageToken }),
+      ]);
+
+      return sendJson(res, 200, {
+        siteName: store.settings.siteName,
+        siteSubtitle: store.settings.siteSubtitle,
+        folderId,
+        title: meta.name,
+        description: meta.description || '',
+        driveUrl: buildDriveFolderUrl(folderId),
+        clicks,
+        folders: contents.folders,
+        photos: contents.photos,
+        nextPageToken: contents.nextPageToken,
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar a pasta de fotos.');
+    }
+  }
+
+  return sendJson(res, 404, { error: 'Rota da galeria não encontrada.' });
+}
+
+async function handleApi(req, res, pathname, url) {
+  const method = req.method || 'GET';
+
+  if (pathname.startsWith('/api/gallery/')) {
+    return handleGalleryApi(req, res, pathname, url);
+  }
 
   if (method === 'POST' && pathname === '/api/login') {
     const ip = getClientIp(req);
@@ -229,6 +540,7 @@ async function handleApi(req, res, pathname) {
         user: config.adminUser,
         baseUrl: config.baseUrl,
         storage: getStorageMode(),
+        hasDriveApiKey: hasDriveApiKey(),
       },
       { 'Set-Cookie': cookie }
     );
@@ -249,18 +561,139 @@ async function handleApi(req, res, pathname) {
       user: user.username,
       baseUrl: config.baseUrl,
       storage: getStorageMode(),
+      hasDriveApiKey: hasDriveApiKey(),
     });
   }
 
   const user = requireAuth(req, res);
   if (!user) return;
 
+  if (method === 'GET' && pathname === '/api/settings') {
+    try {
+      const settings = await getSettings();
+      return sendJson(res, 200, {
+        settings,
+        hasDriveApiKey: hasDriveApiKey(),
+        storage: getStorageMode(),
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar configurações.');
+    }
+  }
+
+  if (method === 'PUT' && pathname === '/api/settings') {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'Corpo da requisição inválido.' });
+    }
+
+    const changes = {};
+
+    if (body.siteName !== undefined) {
+      const resName = validateTitle(body.siteName, 80);
+      if (!resName.ok || !resName.value) {
+        return sendJson(res, 400, {
+          error: resName.error || 'Informe o nome da galeria.',
+        });
+      }
+      changes.siteName = resName.value;
+    }
+
+    if (body.siteSubtitle !== undefined) {
+      const resSub = validateTitle(body.siteSubtitle, 140);
+      if (!resSub.ok) return sendJson(res, 400, { error: resSub.error });
+      changes.siteSubtitle = resSub.value;
+    }
+
+    if (body.rootFolderUrl !== undefined) {
+      const rawUrl = String(body.rootFolderUrl || '').trim();
+      if (!rawUrl) {
+        changes.rootFolderUrl = '';
+      } else {
+        const resUrl = validateDriveUrl(rawUrl);
+        if (!resUrl.ok) return sendJson(res, 400, { error: resUrl.error });
+        if (!extractDriveFolderId(resUrl.value)) {
+          return sendJson(res, 400, {
+            error:
+              'Cole o link de uma PASTA do Google Drive (ex: https://drive.google.com/drive/folders/...).',
+          });
+        }
+        changes.rootFolderUrl = resUrl.value;
+      }
+    }
+
+    try {
+      const settings = await updateSettings(changes);
+      clearDriveCache();
+      return sendJson(res, 200, { settings });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao salvar configurações.');
+    }
+  }
+
+  if (method === 'GET' && pathname === '/api/drive/subfolders') {
+    try {
+      const store = await readStore();
+      const rootFolderId = extractDriveFolderId(store.settings.rootFolderUrl);
+      if (!rootFolderId) {
+        return sendJson(res, 200, {
+          hasRootFolder: false,
+          hasDriveApiKey: hasDriveApiKey(),
+          subfolders: [],
+        });
+      }
+      if (!hasDriveApiKey()) {
+        return sendJson(res, 200, {
+          hasRootFolder: true,
+          hasDriveApiKey: false,
+          subfolders: [],
+        });
+      }
+
+      if (url.searchParams.get('refresh') === '1') {
+        clearDriveCache();
+      }
+
+      const subfolders = await listSubfoldersWithCovers(rootFolderId);
+      const linksByFolderId = new Map();
+      for (const link of store.links) {
+        const fid = extractDriveFolderId(link.target_url);
+        if (fid) linksByFolderId.set(fid, link);
+      }
+
+      const enriched = subfolders.map((sf) => {
+        const customLink = linksByFolderId.get(sf.folderId) || null;
+        return {
+          ...sf,
+          clicks:
+            (Number(store.folderClicks[sf.folderId]) || 0) +
+            (Number(customLink?.clicks) || 0),
+          customSlug: customLink?.slug || '',
+        };
+      });
+
+      return sendJson(res, 200, {
+        hasRootFolder: true,
+        hasDriveApiKey: true,
+        subfolders: enriched,
+      });
+    } catch (err) {
+      return handleKnownError(
+        res,
+        err,
+        'Erro ao listar subpastas da pasta raiz do Google Drive.'
+      );
+    }
+  }
+
   if (method === 'GET' && pathname === '/api/links') {
     try {
       const links = await listLinks();
       return sendJson(res, 200, { links });
     } catch (err) {
-      return handleStoreError(res, err, 'Erro ao carregar os links.');
+      return handleKnownError(res, err, 'Erro ao carregar os links.');
     }
   }
 
@@ -281,15 +714,20 @@ async function handleApi(req, res, pathname) {
     const titleRes = validateTitle(body.title);
     if (!titleRes.ok) return sendJson(res, 400, { error: titleRes.error });
 
+    const modeRes = validateLinkMode(body.mode);
+    if (!modeRes.ok) return sendJson(res, 400, { error: modeRes.error });
+
     try {
       const created = await createLink({
         slug: slugRes.value,
         title: titleRes.value,
         target_url: urlRes.value,
+        mode: modeRes.value,
+        showInHome: body.showInHome !== false,
       });
       return sendJson(res, 201, { link: created });
     } catch (err) {
-      return handleStoreError(res, err, 'Erro interno ao salvar o link.');
+      return handleKnownError(res, err, 'Erro interno ao salvar o link.');
     }
   }
 
@@ -322,6 +760,16 @@ async function handleApi(req, res, pathname) {
       changes.title = titleRes.value;
     }
 
+    if (body.mode !== undefined) {
+      const modeRes = validateLinkMode(body.mode);
+      if (!modeRes.ok) return sendJson(res, 400, { error: modeRes.error });
+      changes.mode = modeRes.value;
+    }
+
+    if (typeof body.showInHome === 'boolean') {
+      changes.showInHome = body.showInHome;
+    }
+
     if (typeof body.active === 'boolean') {
       changes.active = body.active;
     }
@@ -333,7 +781,7 @@ async function handleApi(req, res, pathname) {
       }
       return sendJson(res, 200, { link: updated });
     } catch (err) {
-      return handleStoreError(res, err, 'Erro interno ao atualizar o link.');
+      return handleKnownError(res, err, 'Erro interno ao atualizar o link.');
     }
   }
 
@@ -345,7 +793,7 @@ async function handleApi(req, res, pathname) {
       }
       return sendJson(res, 200, { ok: true });
     } catch (err) {
-      return handleStoreError(res, err, 'Erro interno ao excluir o link.');
+      return handleKnownError(res, err, 'Erro interno ao excluir o link.');
     }
   }
 
@@ -380,17 +828,15 @@ export async function handleRequest(req, res) {
     const method = req.method || 'GET';
 
     if (pathname === '/health') {
-      return sendJson(res, 200, { ok: true, storage: getStorageMode() });
+      return sendJson(res, 200, {
+        ok: true,
+        storage: getStorageMode(),
+        hasDriveApiKey: hasDriveApiKey(),
+      });
     }
 
     if (pathname.startsWith('/api/')) {
-      return await handleApi(req, res, pathname);
-    }
-
-    if (method === 'GET' && pathname === '/') {
-      res.writeHead(302, { Location: '/admin' });
-      res.end();
-      return;
+      return await handleApi(req, res, pathname, url);
     }
 
     if (method === 'GET' && STATIC_FILES[pathname]) {
@@ -403,6 +849,63 @@ export async function handleRequest(req, res) {
       return;
     }
 
+    // Página inicial pública: Galeria de Álbuns
+    if ((method === 'GET' || method === 'HEAD') && pathname === '/') {
+      let siteName = 'Fotos Santa Cruz';
+      let siteSubtitle = 'Pascom • Galeria Oficial de Eventos';
+      try {
+        const settings = await getSettings();
+        siteName = settings.siteName;
+        siteSubtitle = settings.siteSubtitle;
+      } catch {
+        // fallback defaults
+      }
+      const html = renderGalleryHtml({
+        title: siteName,
+        description: siteSubtitle,
+        siteName,
+      });
+      return sendHtml(res, 200, method === 'HEAD' ? '' : html);
+    }
+
+    // Visualização direta de subpasta por ID: /album/:folderId
+    const albumMatch = pathname.match(/^\/album\/([a-zA-Z0-9_-]{10,})\/?$/);
+    if ((method === 'GET' || method === 'HEAD') && albumMatch) {
+      const folderId = albumMatch[1];
+      let siteName = 'Fotos Santa Cruz';
+      let pageTitle = 'Álbum de Fotos';
+      let ogImage = '';
+
+      try {
+        const settings = await getSettings();
+        siteName = settings.siteName;
+      } catch {
+        // ignore
+      }
+
+      if (hasDriveApiKey()) {
+        try {
+          const [meta, coverId] = await Promise.all([
+            getFolderMetadata(folderId),
+            getFolderCoverId(folderId),
+          ]);
+          if (meta?.name) pageTitle = `${meta.name} — ${siteName}`;
+          if (coverId) ogImage = buildThumbUrl(coverId, 1200);
+        } catch {
+          // ignore
+        }
+      }
+
+      const html = renderGalleryHtml({
+        title: pageTitle,
+        description: `Veja e baixe as fotos de ${pageTitle}`,
+        ogImage,
+        siteName,
+      });
+      return sendHtml(res, 200, method === 'HEAD' ? '' : html);
+    }
+
+    // Link personalizado ou subpasta por nome: /:slug
     if (method === 'GET' || method === 'HEAD') {
       const rawSlug = pathname.replace(/^\/+|\/+$/g, '');
       if (rawSlug && !rawSlug.includes('/')) {
@@ -413,19 +916,69 @@ export async function handleRequest(req, res) {
           return sendNotFoundPage(res, rawSlug);
         }
 
-        const link = await getActiveLinkBySlug(decodedSlug, {
-          countClick: method === 'GET',
-        });
-        if (link) {
-          res.writeHead(302, {
-            Location: link.target_url,
-            'Cache-Control': 'no-store',
-            'Referrer-Policy': 'no-referrer',
-            'X-Robots-Tag': 'noindex, nofollow',
+        const store = await readStore();
+        const customLink =
+          store.links.find((l) => l.active && l.slug === decodedSlug) || null;
+
+        if (customLink) {
+          // Modo redirecionamento direto (ou quando não há API Key configurada)
+          if (customLink.mode === 'redirect' || !hasDriveApiKey()) {
+            if (method === 'GET') {
+              await getActiveLinkBySlug(decodedSlug, { countClick: true });
+            }
+            res.writeHead(302, {
+              Location: customLink.target_url,
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+              'X-Robots-Tag': 'noindex, nofollow',
+            });
+            res.end();
+            return;
+          }
+
+          // Modo galeria no site (com Open Graph para WhatsApp!)
+          const siteName = store.settings.siteName;
+          const folderId = extractDriveFolderId(customLink.target_url);
+          let albumTitle = customLink.title || customLink.slug;
+          let ogImage = '';
+          if (folderId) {
+            try {
+              const coverId = await getFolderCoverId(folderId);
+              if (coverId) ogImage = buildThumbUrl(coverId, 1200);
+            } catch {
+              // ignore
+            }
+          }
+
+          const html = renderGalleryHtml({
+            title: `${albumTitle} — ${siteName}`,
+            description: `Veja e baixe as fotos de ${albumTitle}`,
+            ogImage,
+            siteName,
           });
-          res.end();
-          return;
+          return sendHtml(res, 200, method === 'HEAD' ? '' : html);
         }
+
+        // Fallback: verifica se o slug bate com uma subpasta da Pasta Raiz da Pascom
+        const rootSubfolder = await resolveRootSubfolderBySlug(
+          store,
+          decodedSlug
+        );
+        if (rootSubfolder) {
+          const siteName = store.settings.siteName;
+          const html = renderGalleryHtml({
+            title: `${rootSubfolder.name} — ${siteName}`,
+            description:
+              rootSubfolder.description ||
+              `Veja e baixe as fotos de ${rootSubfolder.name}`,
+            ogImage: rootSubfolder.coverId
+              ? buildThumbUrl(rootSubfolder.coverId, 1200)
+              : '',
+            siteName,
+          });
+          return sendHtml(res, 200, method === 'HEAD' ? '' : html);
+        }
+
         return sendNotFoundPage(res, decodedSlug);
       }
     }

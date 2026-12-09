@@ -58,5 +58,7 @@ export const config = {
   blobStoreId: (process.env.BLOB_STORE_ID || '').trim(),
   blobPath: (process.env.BLOB_PATH || 'drive-links/links.json').trim(),
   blobAccess: rawBlobAccess === 'public' ? 'public' : 'private',
+  googleDriveApiKey: (process.env.GOOGLE_DRIVE_API_KEY || '').trim(),
+  defaultRootFolderUrl: (process.env.DRIVE_ROOT_FOLDER_URL || '').trim(),
   publicDir: path.join(ROOT_DIR, 'public'),
 };

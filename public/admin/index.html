@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Drive Links — Painel Administrativo</title>
+  <title>Fotos Santa Cruz — Painel Administrativo</title>
   <link rel="stylesheet" href="/assets/styles.css" />
 </head>
 <body>
@@ -13,13 +13,13 @@
       <div class="brand brand-center">
         <div class="brand-icon" aria-hidden="true">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+            <circle cx="12" cy="13" r="3"/>
           </svg>
         </div>
         <div>
-          <h1>Drive Links</h1>
-          <p class="subtitle">Acesse o painel para gerenciar seus links personalizados</p>
+          <h1>Fotos Santa Cruz</h1>
+          <p class="subtitle">Acesse o painel para gerenciar a galeria e os links</p>
         </div>
       </div>
 
@@ -45,32 +45,87 @@
         <div class="brand">
           <div class="brand-icon" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+              <circle cx="12" cy="13" r="3"/>
             </svg>
           </div>
           <div>
-            <span class="brand-title">Drive Links</span>
-            <span class="brand-sub">Links personalizados para o Google Drive</span>
+            <span class="brand-title" id="admin-brand-title">Fotos Santa Cruz</span>
+            <span class="brand-sub">Painel da Galeria e Links do Google Drive</span>
           </div>
         </div>
 
         <div class="topbar-actions">
+          <a href="/" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Ver Galeria ↗</a>
           <span id="storage-pill" class="storage-pill hidden"></span>
           <span id="current-user" class="user-pill"></span>
-          <button id="logout-btn" type="button" class="btn btn-ghost">Sair</button>
+          <button id="logout-btn" type="button" class="btn btn-ghost btn-sm">Sair</button>
         </div>
       </div>
     </header>
 
     <main class="container main-grid">
       <p id="storage-warning" class="alert alert-warning hidden" role="alert"></p>
+      <p id="apikey-warning" class="alert alert-info hidden" role="alert"></p>
 
-      <!-- Formulário de criação -->
+      <!-- Configurações da Galeria (Pasta Raiz da Pascom) -->
       <section class="card">
         <div class="card-header">
+          <h2>Pasta principal da Pascom (Galeria Automática)</h2>
+          <p>Informe o link da pasta compartilhada da Pascom no Google Drive. Cada subpasta criada lá dentro aparece automaticamente como um álbum na página inicial.</p>
+        </div>
+
+        <form id="settings-form" class="form-stack">
+          <div class="form-row">
+            <div class="field">
+              <label for="setting-site-name">Nome da galeria</label>
+              <input id="setting-site-name" type="text" required maxlength="80" placeholder="Fotos Santa Cruz" />
+            </div>
+            <div class="field">
+              <label for="setting-site-subtitle">Subtítulo</label>
+              <input id="setting-site-subtitle" type="text" maxlength="140" placeholder="Pascom • Galeria Oficial de Eventos" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="setting-root-url">Link da pasta raiz da Pascom no Google Drive</label>
+            <input
+              id="setting-root-url"
+              type="url"
+              placeholder="https://drive.google.com/drive/folders/..."
+              autocomplete="off"
+            />
+            <p class="field-hint">
+              Deixe esta pasta no Google Drive compartilhada como <strong>Qualquer pessoa com o link pode ver</strong>. Todas as subpastas herdam a permissão.
+            </p>
+          </div>
+
+          <p id="settings-error" class="alert alert-error hidden" role="alert"></p>
+
+          <div class="form-actions">
+            <button id="settings-submit" type="submit" class="btn btn-primary">Salvar configurações da galeria</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Subpastas detectadas na Pasta Raiz -->
+      <section id="subfolders-card" class="card hidden">
+        <div class="list-header">
+          <div>
+            <h2>Eventos encontrados na pasta da Pascom <span id="subfolders-count" class="count-badge">0</span></h2>
+            <p>Links gerados automaticamente a partir das subpastas do Google Drive.</p>
+          </div>
+          <button id="refresh-subfolders-btn" type="button" class="btn btn-ghost btn-sm">Sincronizar Drive</button>
+        </div>
+        <p id="subfolders-error" class="alert alert-error hidden" role="alert"></p>
+        <div id="subfolders-list" class="links-list"></div>
+      </section>
+
+      <!-- Formulário de link personalizado -->
+      <section class="card" id="create-link-section">
+        <div class="card-header">
           <h2>Novo link personalizado</h2>
-          <p>Cadastre a pasta do Google Drive e escolha um nome fácil de compartilhar.</p>
+          <p>Crie um endereço curto (ex: <code>/padroeira</code>) para qualquer pasta do Google Drive ou personalize o link de um evento.</p>
         </div>
 
         <form id="create-form" class="form-stack">
@@ -82,7 +137,7 @@
                 name="slug"
                 type="text"
                 required
-                placeholder="ex: fotos-casamento"
+                placeholder="ex: festa-padroeira"
                 autocomplete="off"
               />
               <p class="field-hint">
@@ -91,13 +146,13 @@
             </div>
 
             <div class="field">
-              <label for="create-title">Descrição <span class="optional">(opcional)</span></label>
+              <label for="create-title">Título do evento <span class="optional">(opcional)</span></label>
               <input
                 id="create-title"
                 name="title"
                 type="text"
                 maxlength="120"
-                placeholder="ex: Pasta de fotos dos clientes"
+                placeholder="ex: Festa da Padroeira 2026"
                 autocomplete="off"
               />
             </div>
@@ -113,9 +168,23 @@
               placeholder="https://drive.google.com/drive/folders/..."
               autocomplete="off"
             />
-            <p class="field-hint">
-              Lembre-se de configurar a pasta no Drive como <strong>Qualquer pessoa com o link</strong>.
-            </p>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label for="create-mode">Comportamento do link</label>
+              <select id="create-mode" name="mode">
+                <option value="gallery" selected>Abrir na galeria estilizada do site</option>
+                <option value="redirect">Redirecionar direto para o Google Drive</option>
+              </select>
+            </div>
+
+            <div class="field field-checkbox-align">
+              <label class="checkbox-field">
+                <input id="create-show-home" type="checkbox" checked />
+                <span>Mostrar na página inicial (desmarque para deixar acessível só pelo link)</span>
+              </label>
+            </div>
           </div>
 
           <p id="create-error" class="alert alert-error hidden" role="alert"></p>
@@ -128,12 +197,12 @@
         </form>
       </section>
 
-      <!-- Lista de links -->
+      <!-- Lista de links personalizados -->
       <section class="card">
         <div class="list-header">
           <div>
             <h2>
-              Links cadastrados
+              Links personalizados
               <span id="links-count" class="count-badge">0</span>
               <span id="total-clicks" class="clicks-summary">0 cliques</span>
             </h2>
@@ -145,7 +214,7 @@
               <input
                 id="search-input"
                 type="search"
-                placeholder="Buscar por nome ou descrição..."
+                placeholder="Buscar por nome ou título..."
                 aria-label="Buscar links"
               />
             </div>
@@ -154,8 +223,8 @@
         </div>
 
         <div id="links-empty" class="empty-state hidden">
-          <p class="empty-title">Nenhum link cadastrado ainda</p>
-          <p class="empty-sub">Crie o seu primeiro link personalizado no formulário acima.</p>
+          <p class="empty-title">Nenhum link personalizado cadastrado ainda</p>
+          <p class="empty-sub">Você pode usar os links automáticos da pasta da Pascom ou criar um apelido curto acima.</p>
         </div>
 
         <div id="links-list" class="links-list"></div>
@@ -183,7 +252,7 @@
         </div>
 
         <div class="field">
-          <label for="edit-title">Descrição <span class="optional">(opcional)</span></label>
+          <label for="edit-title">Título do evento <span class="optional">(opcional)</span></label>
           <input id="edit-title" type="text" maxlength="120" autocomplete="off" />
         </div>
 
@@ -192,9 +261,22 @@
           <input id="edit-url" type="url" required autocomplete="off" />
         </div>
 
+        <div class="field">
+          <label for="edit-mode">Comportamento do link</label>
+          <select id="edit-mode">
+            <option value="gallery">Abrir na galeria estilizada do site</option>
+            <option value="redirect">Redirecionar direto para o Google Drive</option>
+          </select>
+        </div>
+
+        <label class="checkbox-field">
+          <input id="edit-show-home" type="checkbox" />
+          <span>Mostrar na página inicial</span>
+        </label>
+
         <label class="checkbox-field">
           <input id="edit-active" type="checkbox" />
-          <span>Link ativo (desmarque para pausar o redirecionamento temporariamente)</span>
+          <span>Link ativo (desmarque para pausar temporariamente)</span>
         </label>
 
         <p id="edit-error" class="alert alert-error hidden" role="alert"></p>

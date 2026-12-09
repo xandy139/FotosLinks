@@ -16,7 +16,18 @@ export class StorageConfigError extends Error {
   }
 }
 
-const EMPTY_STORE = () => ({ nextId: 1, links: [] });
+const DEFAULT_SETTINGS = () => ({
+  siteName: 'Fotos Santa Cruz',
+  siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
+  rootFolderUrl: config.defaultRootFolderUrl || '',
+});
+
+const EMPTY_STORE = () => ({
+  nextId: 1,
+  settings: DEFAULT_SETTINGS(),
+  links: [],
+  folderClicks: {},
+});
 
 let blobSdkPromise = null;
 let detectedBlobAccess = config.blobAccess;
@@ -35,22 +46,53 @@ export function getStorageMode() {
 }
 
 function normalizeStore(raw) {
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.links)) {
+  if (!raw || typeof raw !== 'object') {
     return EMPTY_STORE();
   }
-  const links = raw.links.map((item) => ({
-    id: Number(item.id),
-    slug: String(item.slug || '').toLowerCase(),
-    title: String(item.title || ''),
-    target_url: String(item.target_url || ''),
-    active: item.active !== false,
-    clicks: Number(item.clicks) || 0,
-    created_at: String(item.created_at || new Date().toISOString()),
-    updated_at: String(item.updated_at || new Date().toISOString()),
-  }));
+
+  const defaults = DEFAULT_SETTINGS();
+  const rawSettings =
+    raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
+
+  const settings = {
+    siteName: String(rawSettings.siteName || defaults.siteName).trim() || defaults.siteName,
+    siteSubtitle:
+      rawSettings.siteSubtitle !== undefined
+        ? String(rawSettings.siteSubtitle).trim()
+        : defaults.siteSubtitle,
+    rootFolderUrl: String(
+      rawSettings.rootFolderUrl || defaults.rootFolderUrl || ''
+    ).trim(),
+  };
+
+  const links = Array.isArray(raw.links)
+    ? raw.links.map((item) => ({
+        id: Number(item.id),
+        slug: String(item.slug || '').toLowerCase(),
+        title: String(item.title || ''),
+        target_url: String(item.target_url || ''),
+        mode: item.mode === 'redirect' ? 'redirect' : 'gallery',
+        showInHome: item.showInHome !== false,
+        active: item.active !== false,
+        clicks: Number(item.clicks) || 0,
+        created_at: String(item.created_at || new Date().toISOString()),
+        updated_at: String(item.updated_at || new Date().toISOString()),
+      }))
+    : [];
+
+  const folderClicks = {};
+  if (raw.folderClicks && typeof raw.folderClicks === 'object') {
+    for (const [k, v] of Object.entries(raw.folderClicks)) {
+      const n = Number(v);
+      if (k && Number.isFinite(n) && n >= 0) {
+        folderClicks[k] = n;
+      }
+    }
+  }
+
   const maxId = links.reduce((max, item) => Math.max(max, item.id || 0), 0);
   const nextId = Math.max(Number(raw.nextId) || 1, maxId + 1);
-  return { nextId, links };
+  return { nextId, settings, links, folderClicks };
 }
 
 function isAccessMismatchError(err) {
@@ -102,7 +144,7 @@ async function writeBlobStore(data, access) {
   await put(config.blobPath, JSON.stringify(data, null, 2), options);
 }
 
-async function readStore() {
+export async function readStore() {
   const mode = getStorageMode();
 
   if (mode === 'unconfigured-vercel') {
@@ -134,7 +176,6 @@ async function readStore() {
     }
   }
 
-  // Local JSON file
   try {
     const content = await fs.readFile(config.jsonPath, 'utf8');
     if (!content.trim()) return EMPTY_STORE();
@@ -169,11 +210,26 @@ async function writeStore(data) {
     }
   }
 
-  // Local JSON file (atomic write)
   await fs.mkdir(path.dirname(config.jsonPath), { recursive: true });
   const tempPath = `${config.jsonPath}.tmp`;
   await fs.writeFile(tempPath, JSON.stringify(data, null, 2), 'utf8');
   await fs.rename(tempPath, config.jsonPath);
+}
+
+export async function getSettings() {
+  const store = await readStore();
+  return store.settings;
+}
+
+export async function updateSettings(changes) {
+  const store = await readStore();
+  store.settings = {
+    siteName: changes.siteName ?? store.settings.siteName,
+    siteSubtitle: changes.siteSubtitle ?? store.settings.siteSubtitle,
+    rootFolderUrl: changes.rootFolderUrl ?? store.settings.rootFolderUrl,
+  };
+  await writeStore(store);
+  return store.settings;
 }
 
 export async function listLinks() {
@@ -199,7 +255,26 @@ export async function getActiveLinkBySlug(slug, { countClick = false } = {}) {
   return link;
 }
 
-export async function createLink({ slug, title, target_url }) {
+export async function incrementFolderClick(folderId) {
+  if (!folderId) return 0;
+  const store = await readStore();
+  const next = (Number(store.folderClicks[folderId]) || 0) + 1;
+  store.folderClicks[folderId] = next;
+  try {
+    await writeStore(store);
+  } catch (err) {
+    console.error('Erro ao registrar clique da pasta:', err);
+  }
+  return next;
+}
+
+export async function createLink({
+  slug,
+  title,
+  target_url,
+  mode = 'gallery',
+  showInHome = true,
+}) {
   const store = await readStore();
   const normalized = slug.toLowerCase();
 
@@ -213,6 +288,8 @@ export async function createLink({ slug, title, target_url }) {
     slug: normalized,
     title,
     target_url,
+    mode: mode === 'redirect' ? 'redirect' : 'gallery',
+    showInHome: showInHome !== false,
     active: true,
     clicks: 0,
     created_at: now,
@@ -233,9 +310,7 @@ export async function updateLink(id, changes) {
   const current = store.links[idx];
   const nextSlug = (changes.slug ?? current.slug).toLowerCase();
 
-  if (
-    store.links.some((item) => item.id !== id && item.slug === nextSlug)
-  ) {
+  if (store.links.some((item) => item.id !== id && item.slug === nextSlug)) {
     throw new DuplicateSlugError(nextSlug);
   }
 
@@ -244,6 +319,14 @@ export async function updateLink(id, changes) {
     slug: nextSlug,
     title: changes.title ?? current.title,
     target_url: changes.target_url ?? current.target_url,
+    mode:
+      changes.mode === 'redirect' || changes.mode === 'gallery'
+        ? changes.mode
+        : current.mode,
+    showInHome:
+      typeof changes.showInHome === 'boolean'
+        ? changes.showInHome
+        : current.showInHome,
     active:
       typeof changes.active === 'boolean' ? changes.active : current.active,
     updated_at: new Date().toISOString(),

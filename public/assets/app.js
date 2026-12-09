@@ -3,6 +3,13 @@
     user: null,
     baseUrl: '',
     storage: '',
+    hasDriveApiKey: false,
+    settings: {
+      siteName: 'Fotos Santa Cruz',
+      siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
+      rootFolderUrl: '',
+    },
+    subfolders: [],
     links: [],
     search: '',
   };
@@ -15,19 +22,41 @@
   const loginError = document.getElementById('login-error');
   const loginSubmit = document.getElementById('login-submit');
 
+  const adminBrandTitle = document.getElementById('admin-brand-title');
   const currentUserEl = document.getElementById('current-user');
   const storagePill = document.getElementById('storage-pill');
   const storageWarning = document.getElementById('storage-warning');
+  const apikeyWarning = document.getElementById('apikey-warning');
   const logoutBtn = document.getElementById('logout-btn');
 
+  // Settings
+  const settingsForm = document.getElementById('settings-form');
+  const settingSiteName = document.getElementById('setting-site-name');
+  const settingSiteSubtitle = document.getElementById('setting-site-subtitle');
+  const settingRootUrl = document.getElementById('setting-root-url');
+  const settingsError = document.getElementById('settings-error');
+  const settingsSubmit = document.getElementById('settings-submit');
+
+  // Subfolders
+  const subfoldersCard = document.getElementById('subfolders-card');
+  const subfoldersCount = document.getElementById('subfolders-count');
+  const subfoldersList = document.getElementById('subfolders-list');
+  const subfoldersError = document.getElementById('subfolders-error');
+  const refreshSubfoldersBtn = document.getElementById('refresh-subfolders-btn');
+
+  // Create link
+  const createLinkSection = document.getElementById('create-link-section');
   const createForm = document.getElementById('create-form');
   const createSlug = document.getElementById('create-slug');
   const createTitle = document.getElementById('create-title');
   const createUrl = document.getElementById('create-url');
+  const createMode = document.getElementById('create-mode');
+  const createShowHome = document.getElementById('create-show-home');
   const createError = document.getElementById('create-error');
   const createSubmit = document.getElementById('create-submit');
   const slugPreview = document.getElementById('slug-preview');
 
+  // Links list
   const searchInput = document.getElementById('search-input');
   const refreshBtn = document.getElementById('refresh-btn');
   const linksCount = document.getElementById('links-count');
@@ -35,6 +64,7 @@
   const linksEmpty = document.getElementById('links-empty');
   const linksList = document.getElementById('links-list');
 
+  // Edit modal
   const editModal = document.getElementById('edit-modal');
   const editForm = document.getElementById('edit-form');
   const editId = document.getElementById('edit-id');
@@ -42,6 +72,8 @@
   const editSlugPreview = document.getElementById('edit-slug-preview');
   const editTitle = document.getElementById('edit-title');
   const editUrl = document.getElementById('edit-url');
+  const editMode = document.getElementById('edit-mode');
+  const editShowHome = document.getElementById('edit-show-home');
   const editActive = document.getElementById('edit-active');
   const editError = document.getElementById('edit-error');
   const editSubmit = document.getElementById('edit-submit');
@@ -139,7 +171,7 @@
     editSlugPreview.textContent = buildFullLink(normalized);
   }
 
-  function updateStorageStatus() {
+  function updateStatusBanners() {
     if (state.storage === 'vercel-blob') {
       storagePill.textContent = 'JSON • Vercel Blob';
       storagePill.classList.remove('hidden');
@@ -152,8 +184,17 @@
       storagePill.classList.add('hidden');
       showError(
         storageWarning,
-        'Vercel Blob ainda não conectado. No painel do seu projeto na Vercel, vá em Storage -> Create -> Blob e faça um redeploy.'
+        'Vercel Blob ainda não conectado. No painel do projeto na Vercel, vá em Storage -> Create -> Blob e faça um redeploy.'
       );
+    }
+
+    if (!state.hasDriveApiKey) {
+      showError(
+        apikeyWarning,
+        'Para exibir a galeria de fotos do Google Drive, adicione a variável GOOGLE_DRIVE_API_KEY nas Environment Variables da Vercel e faça Redeploy. Enquanto isso, links personalizados continuam funcionando em modo redirecionamento.'
+      );
+    } else {
+      showError(apikeyWarning, '');
     }
   }
 
@@ -170,7 +211,7 @@
     loginView.classList.add('hidden');
     appView.classList.remove('hidden');
     currentUserEl.textContent = `Olá, ${state.user}`;
-    updateStorageStatus();
+    updateStatusBanners();
     updateCreatePreview();
   }
 
@@ -203,6 +244,142 @@
     }
   }
 
+  /* ==================== SETTINGS ==================== */
+  function applySettingsToForm() {
+    settingSiteName.value = state.settings.siteName || 'Fotos Santa Cruz';
+    settingSiteSubtitle.value = state.settings.siteSubtitle || '';
+    settingRootUrl.value = state.settings.rootFolderUrl || '';
+    adminBrandTitle.textContent = state.settings.siteName || 'Fotos Santa Cruz';
+  }
+
+  async function loadSettings() {
+    try {
+      const data = await api('/api/settings');
+      state.settings = data.settings || state.settings;
+      state.hasDriveApiKey = Boolean(data.hasDriveApiKey);
+      applySettingsToForm();
+      updateStatusBanners();
+    } catch (err) {
+      showError(settingsError, err.message);
+    }
+  }
+
+  /* ==================== SUBFOLDERS ==================== */
+  function renderSubfolders() {
+    subfoldersCount.textContent = String(state.subfolders.length);
+    subfoldersList.innerHTML = '';
+
+    if (state.subfolders.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.innerHTML =
+        '<p class="empty-title">Nenhuma subpasta encontrada</p><p class="empty-sub">Crie subpastas de eventos dentro da pasta principal da Pascom no Google Drive.</p>';
+      subfoldersList.append(empty);
+      return;
+    }
+
+    for (const sf of state.subfolders) {
+      const activeSlug = sf.customSlug || sf.autoSlug;
+      const fullUrl = buildFullLink(activeSlug);
+
+      const card = document.createElement('article');
+      card.className = 'link-item';
+
+      const info = document.createElement('div');
+      info.className = 'link-info';
+
+      const top = document.createElement('div');
+      top.className = 'link-top';
+
+      const shortLink = document.createElement('a');
+      shortLink.className = 'short-url';
+      shortLink.href = fullUrl;
+      shortLink.target = '_blank';
+      shortLink.rel = 'noopener noreferrer';
+      shortLink.textContent = fullUrl;
+
+      const badge = document.createElement('span');
+      badge.className = sf.customSlug
+        ? 'status-badge status-active'
+        : 'status-badge status-auto';
+      badge.textContent = sf.customSlug ? 'Link personalizado' : 'Automático';
+
+      top.append(shortLink, badge);
+      info.append(top);
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'link-title';
+      titleEl.textContent = sf.name;
+      info.append(titleEl);
+
+      const meta = document.createElement('div');
+      meta.className = 'link-meta';
+      const clicksBadge = document.createElement('span');
+      clicksBadge.className = 'clicks-pill';
+      const c = Number(sf.clicks) || 0;
+      clicksBadge.textContent = c === 1 ? '1 clique' : `${c} cliques`;
+      meta.append(clicksBadge);
+      if (sf.createdTime) {
+        const d = document.createElement('span');
+        d.textContent = `Drive: ${formatDate(sf.createdTime)}`;
+        meta.append(d);
+      }
+      info.append(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'link-actions';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-secondary btn-sm';
+      copyBtn.textContent = 'Copiar link';
+      copyBtn.addEventListener('click', () => copyToClipboard(fullUrl, copyBtn));
+      actions.append(copyBtn);
+
+      if (!sf.customSlug) {
+        const customBtn = document.createElement('button');
+        customBtn.type = 'button';
+        customBtn.className = 'btn btn-ghost btn-sm';
+        customBtn.textContent = 'Personalizar nome';
+        customBtn.addEventListener('click', () => {
+          createSlug.value = sf.autoSlug;
+          createTitle.value = sf.name;
+          createUrl.value = sf.driveUrl;
+          createMode.value = 'gallery';
+          createShowHome.checked = true;
+          updateCreatePreview();
+          createLinkSection.scrollIntoView({ behavior: 'smooth' });
+          createSlug.focus();
+          createSlug.select();
+        });
+        actions.append(customBtn);
+      }
+
+      card.append(info, actions);
+      subfoldersList.append(card);
+    }
+  }
+
+  async function loadSubfolders(forceRefresh = false) {
+    showError(subfoldersError, '');
+    if (!state.settings.rootFolderUrl || !state.hasDriveApiKey) {
+      subfoldersCard.classList.add('hidden');
+      return;
+    }
+
+    subfoldersCard.classList.remove('hidden');
+    try {
+      const data = await api(
+        `/api/drive/subfolders${forceRefresh ? '?refresh=1' : ''}`
+      );
+      state.subfolders = data.subfolders || [];
+      renderSubfolders();
+    } catch (err) {
+      showError(subfoldersError, err.message);
+    }
+  }
+
+  /* ==================== CUSTOM LINKS ==================== */
   function renderLinks() {
     const q = state.search.trim().toLowerCase();
     const filtered = state.links.filter((item) => {
@@ -228,11 +405,12 @@
       const titleEl = linksEmpty.querySelector('.empty-title');
       const subEl = linksEmpty.querySelector('.empty-sub');
       if (state.links.length === 0) {
-        titleEl.textContent = 'Nenhum link cadastrado ainda';
-        subEl.textContent = 'Crie o seu primeiro link personalizado no formulário acima.';
+        titleEl.textContent = 'Nenhum link personalizado cadastrado ainda';
+        subEl.textContent =
+          'Você pode usar os links automáticos da pasta da Pascom ou criar um apelido curto acima.';
       } else {
         titleEl.textContent = 'Nenhum resultado encontrado';
-        subEl.textContent = 'Tente buscar por outro nome ou descrição.';
+        subEl.textContent = 'Tente buscar por outro nome ou título.';
       }
       return;
     }
@@ -262,7 +440,20 @@
       status.className = `status-badge ${item.active ? 'status-active' : 'status-inactive'}`;
       status.textContent = item.active ? 'Ativo' : 'Inativo';
 
-      top.append(shortLink, status);
+      const modeBadge = document.createElement('span');
+      modeBadge.className = 'status-badge status-auto';
+      modeBadge.textContent =
+        item.mode === 'redirect' ? 'Redireciona' : 'Galeria';
+
+      top.append(shortLink, status, modeBadge);
+
+      if (!item.showInHome) {
+        const hiddenBadge = document.createElement('span');
+        hiddenBadge.className = 'status-badge status-inactive';
+        hiddenBadge.textContent = 'Oculto na Home';
+        top.append(hiddenBadge);
+      }
+
       info.append(top);
 
       if (item.title) {
@@ -355,7 +546,7 @@
 
   async function removeLink(item) {
     const ok = window.confirm(
-      `Excluir o link personalizado "/${item.slug}"? Quem tiver esse link deixará de acessar a pasta por ele.`
+      `Excluir o link personalizado "/${item.slug}"?`
     );
     if (!ok) return;
 
@@ -363,6 +554,7 @@
       await api(`/api/links/${item.id}`, { method: 'DELETE' });
       state.links = state.links.filter((l) => l.id !== item.id);
       renderLinks();
+      loadSubfolders();
       showToast('Link excluído.');
     } catch (err) {
       showToast(err.message);
@@ -374,6 +566,8 @@
     editSlug.value = item.slug;
     editTitle.value = item.title;
     editUrl.value = item.target_url;
+    editMode.value = item.mode === 'redirect' ? 'redirect' : 'gallery';
+    editShowHome.checked = item.showInHome !== false;
     editActive.checked = Boolean(item.active);
     showError(editError, '');
     updateEditPreview();
@@ -386,6 +580,7 @@
     showError(editError, '');
   }
 
+  /* ==================== EVENTS ==================== */
   loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     showError(loginError, '');
@@ -402,8 +597,10 @@
       state.user = data.user;
       state.baseUrl = data.baseUrl || '';
       state.storage = data.storage || '';
+      state.hasDriveApiKey = Boolean(data.hasDriveApiKey);
       showApp();
-      await loadLinks();
+      await Promise.all([loadSettings(), loadLinks()]);
+      await loadSubfolders();
     } catch (err) {
       showError(loginError, err.message);
     } finally {
@@ -418,6 +615,41 @@
       // ignore
     }
     showLogin();
+  });
+
+  settingsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showError(settingsError, '');
+    settingsSubmit.disabled = true;
+
+    try {
+      const data = await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          siteName: settingSiteName.value,
+          siteSubtitle: settingSiteSubtitle.value,
+          rootFolderUrl: settingRootUrl.value,
+        }),
+      });
+      state.settings = data.settings;
+      applySettingsToForm();
+      showToast('Configurações da galeria salvas!');
+      await loadSubfolders(true);
+    } catch (err) {
+      showError(settingsError, err.message);
+    } finally {
+      settingsSubmit.disabled = false;
+    }
+  });
+
+  refreshSubfoldersBtn.addEventListener('click', async () => {
+    refreshSubfoldersBtn.disabled = true;
+    try {
+      await loadSubfolders(true);
+      showToast('Subpastas sincronizadas com o Google Drive.');
+    } finally {
+      refreshSubfoldersBtn.disabled = false;
+    }
   });
 
   createSlug.addEventListener('input', updateCreatePreview);
@@ -435,12 +667,17 @@
           slug: createSlug.value,
           title: createTitle.value,
           target_url: createUrl.value,
+          mode: createMode.value,
+          showInHome: createShowHome.checked,
         }),
       });
       state.links.unshift(data.link);
       createForm.reset();
+      createMode.value = 'gallery';
+      createShowHome.checked = true;
       updateCreatePreview();
       renderLinks();
+      loadSubfolders();
       showToast(`Link /${data.link.slug} criado com sucesso!`);
     } catch (err) {
       showError(createError, err.message);
@@ -457,7 +694,7 @@
   refreshBtn.addEventListener('click', async () => {
     refreshBtn.disabled = true;
     try {
-      await loadLinks();
+      await Promise.all([loadLinks(), loadSubfolders(true)]);
       showToast('Contadores atualizados.');
     } finally {
       refreshBtn.disabled = false;
@@ -477,12 +714,15 @@
           slug: editSlug.value,
           title: editTitle.value,
           target_url: editUrl.value,
+          mode: editMode.value,
+          showInHome: editShowHome.checked,
           active: editActive.checked,
         }),
       });
       state.links = state.links.map((l) => (l.id === id ? data.link : l));
       renderLinks();
       closeEditModal();
+      loadSubfolders();
       showToast('Link atualizado com sucesso!');
     } catch (err) {
       showError(editError, err.message);
@@ -508,8 +748,10 @@
       state.user = me.user;
       state.baseUrl = me.baseUrl || '';
       state.storage = me.storage || '';
+      state.hasDriveApiKey = Boolean(me.hasDriveApiKey);
       showApp();
-      await loadLinks();
+      await Promise.all([loadSettings(), loadLinks()]);
+      await loadSubfolders();
     } catch {
       showLogin();
     }
