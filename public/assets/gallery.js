@@ -531,12 +531,10 @@
 
           const meta = document.createElement('div');
           meta.className = 'album-meta';
-          const slugHint = document.createElement('span');
-          slugHint.textContent = album.path;
           const cta = document.createElement('span');
           cta.className = 'album-cta';
           cta.textContent = 'Explorar fotos →';
-          meta.append(slugHint, cta);
+          meta.append(cta);
 
           body.append(title, meta);
           card.append(cover, body);
