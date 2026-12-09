@@ -5,7 +5,7 @@
     storage: '',
     hasDriveApiKey: false,
     settings: {
-      siteName: 'Fotos Santa Cruz',
+      siteName: 'Fotos Paróquia Santa Cruz Londrina',
       siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
       rootFolderUrl: '',
     },
@@ -246,10 +246,12 @@
 
   /* ==================== SETTINGS ==================== */
   function applySettingsToForm() {
-    settingSiteName.value = state.settings.siteName || 'Fotos Santa Cruz';
+    settingSiteName.value =
+      state.settings.siteName || 'Fotos Paróquia Santa Cruz Londrina';
     settingSiteSubtitle.value = state.settings.siteSubtitle || '';
     settingRootUrl.value = state.settings.rootFolderUrl || '';
-    adminBrandTitle.textContent = state.settings.siteName || 'Fotos Santa Cruz';
+    adminBrandTitle.textContent =
+      state.settings.siteName || 'Fotos Paróquia Santa Cruz Londrina';
   }
 
   async function loadSettings() {

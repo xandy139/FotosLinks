@@ -17,7 +17,7 @@ export class StorageConfigError extends Error {
 }
 
 const DEFAULT_SETTINGS = () => ({
-  siteName: 'Fotos Santa Cruz',
+  siteName: 'Fotos Paróquia Santa Cruz Londrina',
   siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
   rootFolderUrl: config.defaultRootFolderUrl || '',
 });

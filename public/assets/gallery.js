@@ -352,7 +352,7 @@
       }
 
       applyBranding(data.siteName, data.siteSubtitle);
-      document.title = data.siteName || 'Fotos Santa Cruz';
+      document.title = data.siteName || 'Fotos Paróquia Santa Cruz Londrina';
 
       rootEl.innerHTML = '';
 
@@ -611,7 +611,7 @@
       }
 
       applyBranding(data.siteName, data.siteSubtitle);
-      document.title = `${data.title} — ${data.siteName || 'Fotos Santa Cruz'}`;
+      document.title = `${data.title} — ${data.siteName || 'Fotos Paróquia Santa Cruz Londrina'}`;
 
       rootEl.innerHTML = '';
 

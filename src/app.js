@@ -876,7 +876,7 @@ export async function handleRequest(req, res) {
 
     // Página inicial pública: Galeria de Álbuns
     if ((method === 'GET' || method === 'HEAD') && pathname === '/') {
-      let siteName = 'Fotos Santa Cruz';
+      let siteName = 'Fotos Paróquia Santa Cruz Londrina';
       let siteSubtitle = 'Pascom • Galeria Oficial de Eventos';
       try {
         const settings = await getSettings();
@@ -901,7 +901,7 @@ export async function handleRequest(req, res) {
     const albumMatch = pathname.match(/^\/album\/([a-zA-Z0-9_-]{10,})\/?$/);
     if ((method === 'GET' || method === 'HEAD') && albumMatch) {
       const folderId = albumMatch[1];
-      let siteName = 'Fotos Santa Cruz';
+      let siteName = 'Fotos Paróquia Santa Cruz Londrina';
       let pageTitle = 'Álbum de Fotos';
       let ogImage = '';
 

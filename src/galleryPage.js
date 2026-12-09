@@ -7,10 +7,10 @@ function escapeAttr(str) {
 }
 
 export function renderGalleryHtml({
-  title = 'Fotos Santa Cruz',
+  title = 'Fotos Paróquia Santa Cruz Londrina',
   description = 'Pascom • Galeria Oficial de Eventos',
   ogImage = '',
-  siteName = 'Fotos Santa Cruz',
+  siteName = 'Fotos Paróquia Santa Cruz Londrina',
 } = {}) {
   const safeTitle = escapeAttr(title);
   const safeDesc = escapeAttr(description);
