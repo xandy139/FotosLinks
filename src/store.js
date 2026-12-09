@@ -29,7 +29,7 @@ async function getBlobSdk() {
 }
 
 export function getStorageMode() {
-  if (config.blobToken) return 'vercel-blob';
+  if (config.blobToken || config.blobStoreId) return 'vercel-blob';
   if (config.isVercel) return 'unconfigured-vercel';
   return 'local-json';
 }
@@ -72,11 +72,12 @@ function isNotFoundError(err) {
 
 async function readBlobStore(access) {
   const { get } = await getBlobSdk();
-  const result = await get(config.blobPath, {
+  const options = {
     access,
-    token: config.blobToken,
     useCache: false,
-  });
+    ...(config.blobToken ? { token: config.blobToken } : {}),
+  };
+  const result = await get(config.blobPath, options);
 
   if (!result || result.statusCode === 404 || !result.stream) {
     return EMPTY_STORE();
@@ -89,14 +90,15 @@ async function readBlobStore(access) {
 
 async function writeBlobStore(data, access) {
   const { put } = await getBlobSdk();
-  await put(config.blobPath, JSON.stringify(data, null, 2), {
+  const options = {
     access,
-    token: config.blobToken,
     contentType: 'application/json',
     addRandomSuffix: false,
     allowOverwrite: true,
     cacheControlMaxAge: 0,
-  });
+    ...(config.blobToken ? { token: config.blobToken } : {}),
+  };
+  await put(config.blobPath, JSON.stringify(data, null, 2), options);
 }
 
 async function readStore() {

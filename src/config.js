@@ -55,6 +55,7 @@ export const config = {
     ? rawJsonPath
     : path.resolve(ROOT_DIR, rawJsonPath),
   blobToken: (process.env.BLOB_READ_WRITE_TOKEN || '').trim(),
+  blobStoreId: (process.env.BLOB_STORE_ID || '').trim(),
   blobPath: (process.env.BLOB_PATH || 'drive-links/links.json').trim(),
   blobAccess: rawBlobAccess === 'public' ? 'public' : 'private',
   publicDir: path.join(ROOT_DIR, 'public'),
