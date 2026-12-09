@@ -55,8 +55,14 @@ function normalizeStore(raw) {
   const rawSettings =
     raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
 
+  const rawSiteName = String(rawSettings.siteName || '').trim();
+  const migratedSiteName =
+    !rawSiteName || rawSiteName === 'Fotos Santa Cruz'
+      ? defaults.siteName
+      : rawSiteName;
+
   const settings = {
-    siteName: String(rawSettings.siteName || defaults.siteName).trim() || defaults.siteName,
+    siteName: migratedSiteName,
     siteSubtitle:
       rawSettings.siteSubtitle !== undefined
         ? String(rawSettings.siteSubtitle).trim()
