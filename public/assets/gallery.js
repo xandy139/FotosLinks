@@ -169,14 +169,41 @@
     const { album, photos } = featured;
     if (!album || !Array.isArray(photos) || photos.length === 0) return null;
 
-    // Allow opening carousel highlights in the Lightbox too!
-    state.photos = photos;
-
     let currentIndex = 0;
+    let suppressNextClick = false;
 
     const section = document.createElement('section');
     section.className = 'featured-hero';
-    section.setAttribute('aria-label', `Destaques do último evento: ${album.title}`);
+    section.setAttribute('role', 'link');
+    section.setAttribute('tabindex', '0');
+    section.setAttribute(
+      'aria-label',
+      `Abrir álbum ${album.title} na foto em destaque`
+    );
+
+    function openCurrentSlideAlbum() {
+      const activePhoto = photos[currentIndex];
+      const base = album.path;
+      const target = activePhoto?.id
+        ? `${base}?foto=${encodeURIComponent(activePhoto.id)}`
+        : base;
+      window.location.href = target;
+    }
+
+    section.addEventListener('click', () => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      openCurrentSlideAlbum();
+    });
+
+    section.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openCurrentSlideAlbum();
+      }
+    });
 
     // Slides layer
     const slidesWrap = document.createElement('div');
@@ -225,64 +252,40 @@
       copy.append(desc);
     }
 
-    const actions = document.createElement('div');
-    actions.className = 'featured-actions';
+    content.append(copy);
 
-    const openAlbumBtn = document.createElement('a');
-    openAlbumBtn.className = 'btn-hero-primary';
-    openAlbumBtn.href = album.path;
-    openAlbumBtn.textContent = 'Ver álbum completo →';
+    // Centered position dots
+    const dotsWrap = document.createElement('div');
+    dotsWrap.className = 'carousel-dots';
+    dotsWrap.setAttribute('aria-label', 'Posição da foto no carrossel');
 
-    const viewPhotoBtn = document.createElement('button');
-    viewPhotoBtn.type = 'button';
-    viewPhotoBtn.className = 'btn-hero-ghost';
-    viewPhotoBtn.textContent = 'Ampliar foto';
-    viewPhotoBtn.addEventListener('click', () => openLightbox(currentIndex));
-
-    actions.append(openAlbumBtn, viewPhotoBtn);
-    copy.append(actions);
-
-    // Thumbnail controls
-    const controls = document.createElement('div');
-    controls.className = 'carousel-controls';
-
-    const countLabel = document.createElement('span');
-    countLabel.className = 'carousel-slide-count';
-
-    const thumbsWrap = document.createElement('div');
-    thumbsWrap.className = 'carousel-thumbs';
-
-    const thumbBtns = photos.map((photo, idx) => {
+    const dotBtns = photos.map((_, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `carousel-thumb-btn${idx === 0 ? ' is-active' : ''}`;
+      btn.className = `carousel-dot${idx === 0 ? ' is-active' : ''}`;
       btn.setAttribute('aria-label', `Ir para foto ${idx + 1}`);
-      const img = document.createElement('img');
-      img.src = photo.thumbUrl;
-      img.alt = '';
-      img.loading = 'lazy';
-      img.addEventListener('error', () => fallbackThumb(img, photo.id, 400));
-      btn.append(img);
-      btn.addEventListener('click', () => goTo(idx));
-      thumbsWrap.append(btn);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        goTo(idx);
+      });
+      dotsWrap.append(btn);
       return btn;
     });
 
-    controls.append(countLabel, thumbsWrap);
-    content.append(copy, controls);
+    if (photos.length > 1) {
+      content.append(dotsWrap);
+    }
+
     section.append(slidesWrap, scrim, content);
 
     function goTo(nextIdx) {
       const wrapped = (nextIdx + photos.length) % photos.length;
       slideEls[currentIndex].classList.remove('is-active');
-      thumbBtns[currentIndex].classList.remove('is-active');
+      dotBtns[currentIndex].classList.remove('is-active');
       currentIndex = wrapped;
       slideEls[currentIndex].classList.add('is-active');
-      thumbBtns[currentIndex].classList.add('is-active');
-      countLabel.textContent = `Destaque ${currentIndex + 1} de ${photos.length}`;
+      dotBtns[currentIndex].classList.add('is-active');
     }
-
-    countLabel.textContent = `Destaque 1 de ${photos.length}`;
 
     if (photos.length > 1) {
       const prevBtn = document.createElement('button');
@@ -290,14 +293,20 @@
       prevBtn.className = 'carousel-arrow carousel-prev';
       prevBtn.setAttribute('aria-label', 'Foto anterior');
       prevBtn.innerHTML = '&#8249;';
-      prevBtn.addEventListener('click', () => goTo(currentIndex - 1));
+      prevBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        goTo(currentIndex - 1);
+      });
 
       const nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.className = 'carousel-arrow carousel-next';
       nextBtn.setAttribute('aria-label', 'Próxima foto');
       nextBtn.innerHTML = '&#8250;';
-      nextBtn.addEventListener('click', () => goTo(currentIndex + 1));
+      nextBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        goTo(currentIndex + 1);
+      });
 
       section.append(prevBtn, nextBtn);
 
@@ -338,6 +347,7 @@
           const dx = e.changedTouches[0].clientX - startX;
           const dy = e.changedTouches[0].clientY - startY;
           if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            suppressNextClick = true;
             if (dx < 0) goTo(currentIndex + 1);
             else goTo(currentIndex - 1);
           }
@@ -826,6 +836,29 @@
           rootEl.append(wrap);
         }
       }
+
+      // Se veio do carrossel (?foto=ID), abre direto o Lightbox naquela foto!
+      const requestedPhotoId = new URLSearchParams(window.location.search).get(
+        'foto'
+      );
+      if (requestedPhotoId && /^[a-zA-Z0-9_-]{10,}$/.test(requestedPhotoId)) {
+        const foundIdx = state.photos.findIndex(
+          (p) => p.id === requestedPhotoId
+        );
+        if (foundIdx !== -1) {
+          openLightbox(foundIdx);
+        } else {
+          state.photos.unshift({
+            id: requestedPhotoId,
+            name: `${data.title} — Foto em destaque`,
+            thumbUrl: `https://drive.google.com/thumbnail?id=${encodeURIComponent(requestedPhotoId)}&sz=w800`,
+            fullUrl: `https://drive.google.com/thumbnail?id=${encodeURIComponent(requestedPhotoId)}&sz=w2000`,
+            downloadUrl: `https://drive.google.com/uc?export=download&id=${encodeURIComponent(requestedPhotoId)}`,
+            viewUrl: `https://drive.google.com/file/d/${encodeURIComponent(requestedPhotoId)}/view`,
+          });
+          openLightbox(0);
+        }
+      }
     } catch (err) {
       renderStateCard({
         title: 'Erro ao carregar o álbum',
@@ -881,6 +914,11 @@
     document.body.style.overflow = '';
     lbImg.src = '';
     state.lightboxIndex = -1;
+    if (window.location.search.includes('foto=')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('foto');
+      window.history.replaceState(null, '', url.pathname + url.search);
+    }
   }
 
   lbClose.addEventListener('click', closeLightbox);

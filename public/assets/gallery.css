@@ -259,7 +259,7 @@ body::after {
   position: relative;
   border-radius: 24px;
   overflow: hidden;
-  min-height: 520px;
+  min-height: 500px;
   background: #14171d;
   box-shadow: var(--shadow-lg);
   margin-bottom: 44px;
@@ -267,6 +267,12 @@ body::after {
   flex-direction: column;
   justify-content: flex-end;
   isolation: isolate;
+  cursor: pointer;
+  transition: transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.featured-hero:hover {
+  box-shadow: 0 22px 54px rgba(17, 24, 39, 0.2);
 }
 
 .carousel-slides {
@@ -342,15 +348,14 @@ body::after {
 .featured-content {
   position: relative;
   z-index: 2;
-  padding: 150px 40px 30px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 28px;
+  padding: 170px 40px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 .featured-copy {
-  max-width: 620px;
+  max-width: 680px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -453,59 +458,34 @@ body::after {
   background: rgba(255, 255, 255, 0.24);
 }
 
-/* Carousel thumbnails + counter */
-.carousel-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-}
-
-.carousel-slide-count {
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.78);
-  letter-spacing: 0.04em;
-}
-
-.carousel-thumbs {
+/* Carousel centered position dots */
+.carousel-dots {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: 390px;
-}
-
-.carousel-thumb-btn {
-  width: 42px;
-  height: 30px;
-  padding: 0;
-  border-radius: 7px;
-  overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  background: rgba(0, 0, 0, 0.4);
-  cursor: pointer;
-  opacity: 0.65;
-  transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
-}
-
-.carousel-thumb-btn:hover {
-  opacity: 0.92;
-}
-
-.carousel-thumb-btn.is-active {
-  opacity: 1;
-  border-color: var(--gold-light);
-  transform: scale(1.08);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-}
-
-.carousel-thumb-btn img {
+  justify-content: center;
+  gap: 8px;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
+  padding-top: 2px;
+}
+
+.carousel-dot {
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.42);
+  cursor: pointer;
+  transition: width 0.22s ease, background-color 0.22s ease, transform 0.2s ease;
+}
+
+.carousel-dot:hover {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.carousel-dot.is-active {
+  width: 28px;
+  background: var(--gold-light);
 }
 
 /* ==================== SECTION BAR (HOME) ==================== */
@@ -1297,19 +1277,11 @@ body::after {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .featured-hero {
-    min-height: 460px;
+    min-height: 440px;
   }
   .featured-content {
-    padding: 140px 26px 24px;
-    grid-template-columns: 1fr;
-    gap: 18px;
-  }
-  .carousel-controls {
-    align-items: flex-start;
-  }
-  .carousel-thumbs {
-    justify-content: flex-start;
-    max-width: 100%;
+    padding: 150px 26px 22px;
+    gap: 16px;
   }
 }
 
@@ -1352,7 +1324,7 @@ body::after {
     padding-bottom: 44px;
   }
   .featured-hero {
-    min-height: 450px;
+    min-height: 410px;
     border-radius: 18px;
     margin-bottom: 28px;
     box-shadow: var(--shadow-md);
@@ -1360,15 +1332,14 @@ body::after {
   .featured-scrim {
     background: linear-gradient(
       to top,
-      rgba(12, 16, 24, 0.96) 0%,
-      rgba(12, 16, 24, 0.72) 48%,
-      rgba(12, 16, 24, 0.14) 76%,
+      rgba(12, 16, 24, 0.94) 0%,
+      rgba(12, 16, 24, 0.68) 44%,
+      rgba(12, 16, 24, 0.14) 74%,
       rgba(12, 16, 24, 0.08) 100%
     );
   }
   .featured-content {
-    padding: 160px 16px 18px;
-    grid-template-columns: 1fr;
+    padding: 170px 18px 18px;
     gap: 14px;
   }
   .featured-copy {
@@ -1387,48 +1358,15 @@ body::after {
     font-size: 13px;
     line-height: 1.42;
   }
-  .featured-actions {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 8px;
-  }
-  .btn-hero-primary,
-  .btn-hero-ghost {
-    height: 42px;
-    padding: 0 14px;
-    font-size: 13.5px;
-    justify-content: center;
-  }
-  .carousel-controls {
-    width: 100%;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .carousel-thumbs {
-    justify-content: flex-end;
-    gap: 6px;
-  }
-  .carousel-thumb-btn {
+  .carousel-dot {
     width: 8px;
     height: 8px;
-    border-radius: 999px;
-    border: none;
-    background: rgba(255, 255, 255, 0.4);
-    opacity: 1;
   }
-  .carousel-thumb-btn img {
-    display: none;
-  }
-  .carousel-thumb-btn.is-active {
+  .carousel-dot.is-active {
     width: 24px;
-    background: var(--gold-light);
-    transform: none;
-    box-shadow: none;
   }
   .carousel-arrow {
-    top: 25%;
+    top: 32%;
     width: 36px;
     height: 36px;
     font-size: 22px;
