@@ -654,6 +654,32 @@
       editMetaBtn.addEventListener('click', () => openFolderModal(sf));
       actions.append(editMetaBtn);
 
+      if (c > 0) {
+        const resetClicksBtn = document.createElement('button');
+        resetClicksBtn.type = 'button';
+        resetClicksBtn.className = 'btn btn-ghost btn-sm';
+        resetClicksBtn.textContent = 'Zerar cliques';
+        resetClicksBtn.addEventListener('click', async () => {
+          const ok = window.confirm(
+            `Zerar o contador de cliques de "${sf.effectiveTitle || sf.name}"?`
+          );
+          if (!ok) return;
+          resetClicksBtn.disabled = true;
+          try {
+            await api(
+              `/api/drive/folder-clicks-reset/${encodeURIComponent(sf.folderId)}`,
+              { method: 'POST', body: '{}' }
+            );
+            await Promise.all([loadSubfolders(false), loadLinks()]);
+            showToast(`Cliques de "${sf.effectiveTitle || sf.name}" zerados!`);
+          } catch (err) {
+            showToast(err.message);
+            resetClicksBtn.disabled = false;
+          }
+        });
+        actions.append(resetClicksBtn);
+      }
+
       const curateBtn = document.createElement('button');
       curateBtn.type = 'button';
       curateBtn.className = 'btn btn-secondary btn-sm';
@@ -840,6 +866,34 @@
       editBtn.textContent = 'Editar';
       editBtn.addEventListener('click', () => openEditModal(item));
 
+      let resetBtn = null;
+      if (clicksCount > 0) {
+        resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn btn-ghost btn-sm';
+        resetBtn.textContent = 'Zerar cliques';
+        resetBtn.addEventListener('click', async () => {
+          const ok = window.confirm(
+            `Zerar o contador de cliques do link "/${item.slug}"?`
+          );
+          if (!ok) return;
+          resetBtn.disabled = true;
+          try {
+            const data = await api(`/api/links/${item.id}/reset-clicks`, {
+              method: 'POST',
+              body: '{}',
+            });
+            state.links = state.links.map((l) => (l.id === item.id ? data.link : l));
+            renderLinks();
+            loadSubfolders();
+            showToast(`Cliques de "/${item.slug}" zerados!`);
+          } catch (err) {
+            showToast(err.message);
+            resetBtn.disabled = false;
+          }
+        });
+      }
+
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = 'btn btn-ghost btn-sm';
@@ -852,7 +906,9 @@
       deleteBtn.textContent = 'Excluir';
       deleteBtn.addEventListener('click', () => removeLink(item));
 
-      actions.append(copyBtn, editBtn, toggleBtn, deleteBtn);
+      actions.append(copyBtn, editBtn);
+      if (resetBtn) actions.append(resetBtn);
+      actions.append(toggleBtn, deleteBtn);
       card.append(info, actions);
       linksList.append(card);
     }

@@ -9,6 +9,8 @@ import {
   listLinks,
   getActiveLinkBySlug,
   incrementFolderClick,
+  resetFolderClicks,
+  resetLinkClicks,
   createLink,
   updateLink,
   deleteLink,
@@ -1277,6 +1279,38 @@ async function handleApi(req, res, pathname, url) {
         err,
         'Erro ao listar subpastas da pasta raiz do Google Drive.'
       );
+    }
+  }
+
+  const folderResetClicksMatch = pathname.match(
+    /^\/api\/drive\/folder-clicks-reset\/([a-zA-Z0-9_-]{10,})$/
+  );
+  if (folderResetClicksMatch && method === 'POST') {
+    const folderId = folderResetClicksMatch[1];
+    try {
+      await resetFolderClicks(folderId, extractDriveFolderId);
+      return sendJson(res, 200, { ok: true, clicks: 0 });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao zerar cliques do evento.');
+    }
+  }
+
+  const linkResetClicksMatch = pathname.match(
+    /^\/api\/links\/(\d+)\/reset-clicks$/
+  );
+  if (linkResetClicksMatch && method === 'POST') {
+    const id = Number.parseInt(linkResetClicksMatch[1], 10);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return sendJson(res, 400, { error: 'ID inválido.' });
+    }
+    try {
+      const updated = await resetLinkClicks(id);
+      if (!updated) {
+        return sendJson(res, 404, { error: 'Link não encontrado.' });
+      }
+      return sendJson(res, 200, { ok: true, link: updated });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao zerar cliques do link.');
     }
   }
 

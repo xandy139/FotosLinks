@@ -332,6 +332,29 @@ export async function incrementFolderClick(folderId) {
   return next;
 }
 
+export async function resetFolderClicks(folderId, extractFolderIdFn) {
+  if (!folderId) return;
+  const store = await readStore();
+  store.folderClicks[folderId] = 0;
+  if (typeof extractFolderIdFn === 'function') {
+    for (const link of store.links) {
+      if (extractFolderIdFn(link.target_url) === folderId) {
+        link.clicks = 0;
+      }
+    }
+  }
+  await writeStore(store);
+}
+
+export async function resetLinkClicks(id) {
+  const store = await readStore();
+  const link = store.links.find((item) => item.id === id);
+  if (!link) return null;
+  link.clicks = 0;
+  await writeStore(store);
+  return link;
+}
+
 export async function updateFolderMeta(folderId, { title, eventDate, description }) {
   const store = await readStore();
   const next = {
