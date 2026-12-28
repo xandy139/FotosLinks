@@ -1,6 +1,153 @@
 import { config } from './config.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.0-flash',
+  'gemini-2.5-flash-lite',
+];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getCandidateModels() {
+  const primary = (config.geminiModel || 'gemini-3.5-flash-lite').trim();
+  const seen = new Set();
+  const list = [];
+  for (const m of [primary, ...FALLBACK_MODELS]) {
+    if (m && !seen.has(m)) {
+      seen.add(m);
+      list.push(m);
+    }
+  }
+  return list;
+}
+
+async function callGeminiJson(payload) {
+  const models = getCandidateModels();
+  let lastError = null;
+
+  for (let mi = 0; mi < models.length; mi += 1) {
+    const model = models[mi];
+    const url = `${GEMINI_API_BASE}/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+
+    const maxAttempts = mi === 0 ? 2 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      let res;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        lastError = new CurationApiError(
+          `Falha de conexão com a API do Gemini: ${err?.message || 'erro de rede'}`,
+          502
+        );
+        if (attempt + 1 < maxAttempts) {
+          await sleep(1000);
+          continue;
+        }
+        break;
+      }
+
+      if (!res.ok) {
+        let details = '';
+        try {
+          const errJson = await res.json();
+          details = errJson?.error?.message || '';
+        } catch {
+          // ignore
+        }
+
+        // Invalid API key / bad request -> fail immediately
+        if (res.status === 400 || res.status === 403) {
+          throw new CurationApiError(
+            details
+              ? `Erro na chave/configuração do Gemini: ${details}`
+              : 'Chave GEMINI_API_KEY inválida ou sem permissão.',
+            res.status
+          );
+        }
+
+        // Model unavailable/deprecated (404) -> skip directly to next fallback model
+        if (res.status === 404) {
+          lastError = new CurationApiError(
+            details || `Modelo ${model} indisponível.`,
+            404
+          );
+          break;
+        }
+
+        // High demand / rate limit / transient 5xx -> retry briefly, then try fallback model
+        if (res.status === 429 || res.status === 503 || res.status >= 500) {
+          const isOverload =
+            res.status === 503 || /high demand|overloaded|unavailable/i.test(details);
+          lastError = new CurationApiError(
+            isOverload
+              ? 'Os servidores do Gemini estão com pico temporário de acesso. Aguarde alguns segundos e tente novamente.'
+              : 'Limite temporário de requisições da API do Gemini atingido. Aguarde alguns segundos e tente novamente.',
+            res.status === 429 ? 429 : 503
+          );
+          if (attempt + 1 < maxAttempts) {
+            await sleep(1200);
+            continue;
+          }
+          break;
+        }
+
+        throw new CurationApiError(
+          details || `Erro ao consultar o Gemini (HTTP ${res.status}).`,
+          502
+        );
+      }
+
+      const data = await res.json();
+      const rawText =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((part) => part.text || '')
+          .join('') || '';
+
+      if (!rawText.trim()) {
+        lastError = new CurationApiError(
+          'O Gemini não retornou uma análise válida para este lote.',
+          502
+        );
+        continue;
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+          lastError = new CurationApiError(
+            'Resposta inesperada do Gemini ao processar o lote.',
+            502
+          );
+          continue;
+        }
+        parsed = JSON.parse(jsonMatch[0]);
+      }
+
+      return { model, parsed };
+    }
+  }
+
+  throw (
+    lastError ||
+    new CurationApiError(
+      'Os servidores do Gemini estão temporariamente indisponíveis. Tente novamente em instantes.',
+      503
+    )
+  );
+}
 
 const VALID_REASONS = new Set([
   'otima',
@@ -150,11 +297,6 @@ export async function analyzePhotosWithGemini({
     });
   }
 
-  const model = config.geminiModel || 'gemini-3.5-flash-lite';
-  const url = `${GEMINI_API_BASE}/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
-
   const payload = {
     contents: [{ role: 'user', parts }],
     generationConfig: {
@@ -164,77 +306,7 @@ export async function analyzePhotosWithGemini({
     },
   };
 
-  let res;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-      },
-      body: JSON.stringify(payload),
-    });
-  } catch (err) {
-    throw new CurationApiError(
-      `Falha de conexão com a API do Gemini: ${err?.message || 'erro de rede'}`,
-      502
-    );
-  }
-
-  if (!res.ok) {
-    let details = '';
-    try {
-      const errJson = await res.json();
-      details = errJson?.error?.message || '';
-    } catch {
-      // ignore
-    }
-
-    if (res.status === 429) {
-      throw new CurationApiError(
-        'Limite temporário de requisições da API do Gemini atingido. Aguarde alguns segundos e tente novamente.',
-        429
-      );
-    }
-    if (res.status === 400 || res.status === 403) {
-      throw new CurationApiError(
-        details
-          ? `Erro na chave/configuração do Gemini: ${details}`
-          : 'Chave GEMINI_API_KEY inválida ou sem permissão.',
-        res.status
-      );
-    }
-    throw new CurationApiError(
-      details || `Erro ao consultar o Gemini (HTTP ${res.status}).`,
-      502
-    );
-  }
-
-  const data = await res.json();
-  const rawText =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text || '')
-      .join('') || '';
-
-  if (!rawText.trim()) {
-    throw new CurationApiError(
-      'O Gemini não retornou uma análise válida para este lote.',
-      502
-    );
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new CurationApiError(
-        'Resposta inesperada do Gemini ao processar o lote.',
-        502
-      );
-    }
-    parsed = JSON.parse(jsonMatch[0]);
-  }
+  const { model, parsed } = await callGeminiJson(payload);
 
   const validIds = new Set(safePhotos.map((p) => p.id));
   const rawResults = Array.isArray(parsed?.results) ? parsed.results : [];
@@ -391,71 +463,14 @@ ${manifest.join('\n')}`;
     });
   }
 
-  const model = config.geminiModel || 'gemini-3.5-flash-lite';
-  const url = `${GEMINI_API_BASE}/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
-
-  let res;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.4,
-          responseMimeType: 'application/json',
-          responseSchema: STORYBOARD_SCHEMA,
-        },
-      }),
-    });
-  } catch (err) {
-    throw new CurationApiError(
-      `Falha de conexão com a API do Gemini: ${err?.message || 'erro de rede'}`,
-      502
-    );
-  }
-
-  if (!res.ok) {
-    let details = '';
-    try {
-      const errJson = await res.json();
-      details = errJson?.error?.message || '';
-    } catch {
-      // ignore
-    }
-    if (res.status === 429) {
-      throw new CurationApiError(
-        'Limite temporário de requisições do Gemini atingido. Aguarde alguns segundos e tente novamente.',
-        429
-      );
-    }
-    throw new CurationApiError(
-      details || `Erro ao consultar o Gemini (HTTP ${res.status}).`,
-      res.status === 400 || res.status === 403 ? res.status : 502
-    );
-  }
-
-  const data = await res.json();
-  const rawText =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text || '')
-      .join('') || '';
-
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    const m = rawText.match(/\{[\s\S]*\}/);
-    if (!m) {
-      throw new CurationApiError(
-        'Resposta inesperada do Gemini ao gerar o roteiro.',
-        502
-      );
-    }
-    parsed = JSON.parse(m[0]);
-  }
+  const { model, parsed } = await callGeminiJson({
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature: 0.4,
+      responseMimeType: 'application/json',
+      responseSchema: STORYBOARD_SCHEMA,
+    },
+  });
 
   const byId = new Map(safeItems.map((it) => [it.id, it]));
   const used = new Set();

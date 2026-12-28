@@ -1025,9 +1025,12 @@
         } catch (err) {
           lastErr = err;
           if (state.cancelRequested) return false;
-          if (attempt === 0 && /Limite temporário|429/i.test(err.message)) {
+          if (
+            attempt === 0 &&
+            /Limite temporário|pico temporário|high demand|429|503/i.test(err.message)
+          ) {
             showProgress(
-              'Aguardando limite do Gemini IA...',
+              'Gemini com pico temporário de acesso...',
               `Retentando lote ${i + 1} de ${batches.length} em 4 segundos...`,
               (i / batches.length) * 100
             );
