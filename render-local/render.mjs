@@ -349,6 +349,8 @@ async function renderNormalizedClip({
   height,
   fps,
   fit,
+  transition,
+  transDur,
   origVolume,
   gpu,
 }) {
@@ -359,6 +361,9 @@ async function renderNormalizedClip({
         ? Number(clip.trimEnd) || 3.5
         : Math.max(0.5, (Number(clip.trimEnd) || 5) - (Number(clip.trimStart) || 0)))
   );
+
+  const blackFadeDur =
+    transition === 'black' ? Math.min(0.4, transDur * 0.65, dur * 0.35) : 0;
 
   if (clip.type === 'photo') {
     const frames = Math.max(15, Math.round(dur * fps));
@@ -374,6 +379,17 @@ async function renderNormalizedClip({
           ? `(iw-iw/zoom)*(0.38+0.24*(on/${frames}))`
           : `(iw-iw/zoom)*(0.62-0.24*(on/${frames}))`;
 
+    const fadeSuffix =
+      blackFadeDur > 0
+        ? `${index > 0 ? `,fade=t=in:st=0:d=${blackFadeDur.toFixed(3)}` : ''}${
+            index < total - 1
+              ? `,fade=t=out:st=${Math.max(0, dur - blackFadeDur).toFixed(
+                  3
+                )}:d=${blackFadeDur.toFixed(3)}`
+              : ''
+          }`
+        : '';
+
     // Supersample 2x before zoompan for ultra-smooth jitter-free Ken Burns motion!
     const sw = width * 2;
     const sh = height * 2;
@@ -385,12 +401,12 @@ async function renderNormalizedClip({
         `[fg]scale=${sw}:${sh}:force_original_aspect_ratio=decrease:flags=lanczos,` +
         `pad=${sw}:${sh}:(ow-iw)/2:(oh-ih)/2:color=black@0,` +
         `zoompan=z='${zoomExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}[fgz];` +
-        `[bgb][fgz]overlay=0:0:shortest=1,format=yuv420p,setsar=1[vout]`;
+        `[bgb][fgz]overlay=0:0:shortest=1${fadeSuffix},format=yuv420p,setsar=1[vout]`;
     } else {
       vf =
         `[0:v]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=lanczos,` +
         `crop=${sw}:${sh},` +
-        `zoompan=z='${zoomExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps},` +
+        `zoompan=z='${zoomExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}${fadeSuffix},` +
         `format=yuv420p,setsar=1[vout]`;
     }
 
@@ -428,6 +444,18 @@ async function renderNormalizedClip({
   const safeDur =
     srcDur > 0 ? Math.max(0.5, Math.min(dur, Math.max(0.5, srcDur - startSec))) : dur;
   const hasAudio = !clip.muted && origVolume > 0 && (await probeHasAudio(inputPath));
+  const vBlackFade =
+    transition === 'black' ? Math.min(0.4, transDur * 0.65, safeDur * 0.35) : 0;
+  const fadeSuffix =
+    vBlackFade > 0
+      ? `${index > 0 ? `,fade=t=in:st=0:d=${vBlackFade.toFixed(3)}` : ''}${
+          index < total - 1
+            ? `,fade=t=out:st=${Math.max(0, safeDur - vBlackFade).toFixed(
+                3
+              )}:d=${vBlackFade.toFixed(3)}`
+            : ''
+        }`
+      : '';
 
   let vf;
   if (fit === 'blur') {
@@ -435,11 +463,11 @@ async function renderNormalizedClip({
       `[0:v]split=2[bg][fg];` +
       `[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},gblur=sigma=24,eq=brightness=-0.22[bgb];` +
       `[fg]scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos[fgc];` +
-      `[bgb][fgc]overlay=(W-w)/2:(H-h)/2,fps=${fps},format=yuv420p,setsar=1[vout]`;
+      `[bgb][fgc]overlay=(W-w)/2:(H-h)/2,fps=${fps}${fadeSuffix},format=yuv420p,setsar=1[vout]`;
   } else {
     vf =
       `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,` +
-      `crop=${width}:${height},fps=${fps},format=yuv420p,setsar=1[vout]`;
+      `crop=${width}:${height},fps=${fps}${fadeSuffix},format=yuv420p,setsar=1[vout]`;
   }
 
   const args = [
@@ -490,6 +518,118 @@ async function renderNormalizedClip({
   return safeDur;
 }
 
+async function xfadeChunk({ files, durations, transDur, fps, outPath, gpu }) {
+  if (files.length === 1) {
+    await fsp.copyFile(files[0], outPath);
+    return durations[0];
+  }
+
+  const inputs = [];
+  for (const f of files) inputs.push('-i', f);
+
+  const lines = [];
+  let curV = '[0:v]';
+  let curA = '[0:a]';
+  let accDur = durations[0];
+
+  for (let i = 1; i < files.length; i += 1) {
+    const d = Math.min(transDur, Math.min(accDur, durations[i]) * 0.42);
+    const offset = Math.max(0, accDur - d);
+    const outV = i === files.length - 1 ? '[vout]' : `[xv${i}]`;
+    const outA = i === files.length - 1 ? '[aout]' : `[xa${i}]`;
+    lines.push(
+      `${curV}[${i}:v]xfade=transition=fade:duration=${d.toFixed(3)}:offset=${offset.toFixed(3)}${outV}`
+    );
+    lines.push(
+      `${curA}[${i}:a]acrossfade=d=${d.toFixed(3)}:c1=tri:c2=tri${outA}`
+    );
+    curV = outV;
+    curA = outA;
+    accDur = offset + durations[i];
+  }
+
+  const fScript = `${outPath}.filter.txt`;
+  await fsp.writeFile(fScript, lines.join(';\n'), 'utf8');
+
+  await runCmd('ffmpeg', [
+    '-y',
+    '-hide_banner',
+    '-loglevel', 'error',
+    ...inputs,
+    '-/filter_complex', fScript,
+    '-map', '[vout]',
+    '-map', '[aout]',
+    '-r', String(fps),
+    ...gpu.interArgs,
+    '-c:a', 'aac',
+    '-ar', '48000',
+    '-ac', '2',
+    '-b:a', '192k',
+    outPath,
+  ]);
+  return accDur;
+}
+
+async function mergeSegmentsSafely({ segmentFiles, segmentDurations, transMode, transDur, fps, gpu }) {
+  const mergedPath = path.join(TEMP_DIR, 'merged_timeline.mp4');
+
+  // For 'cut' or 'black' (fade already baked cleanly per clip!), concat demuxer is instant & zero-deadlock!
+  if (transMode !== 'fade' || transDur <= 0 || segmentFiles.length === 1) {
+    const listPath = path.join(TEMP_DIR, 'concat_list.txt');
+    const lines = segmentFiles.map(
+      (f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`
+    );
+    await fsp.writeFile(listPath, lines.join('\n'), 'utf8');
+    await runCmd('ffmpeg', [
+      '-y',
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-f', 'concat',
+      '-safe', '0',
+      '-i', listPath,
+      '-c', 'copy',
+      mergedPath,
+    ]);
+    const dur = (await probeMediaDuration(mergedPath)) || segmentDurations.reduce((a, b) => a + b, 0);
+    return { mergedPath, totalTimelineDur: dur };
+  }
+
+  // For 'fade' (crossfade): hierarchical tree merge (max 5 inputs at a time -> NEVER deadlocks!)
+  let curFiles = [...segmentFiles];
+  let curDurs = [...segmentDurations];
+  let round = 0;
+
+  while (curFiles.length > 1) {
+    const nextFiles = [];
+    const nextDurs = [];
+    const chunkSize = 5;
+    for (let i = 0; i < curFiles.length; i += chunkSize) {
+      const sliceF = curFiles.slice(i, i + chunkSize);
+      const sliceD = curDurs.slice(i, i + chunkSize);
+      const outChunk =
+        curFiles.length <= chunkSize
+          ? mergedPath
+          : path.join(TEMP_DIR, `merge_r${round}_c${i}.mp4`);
+      const d = await xfadeChunk({
+        files: sliceF,
+        durations: sliceD,
+        transDur,
+        fps,
+        outPath: outChunk,
+        gpu,
+      });
+      nextFiles.push(outChunk);
+      nextDurs.push(d);
+    }
+    curFiles = nextFiles;
+    curDurs = nextDurs;
+    round += 1;
+  }
+
+  const dur = (await probeMediaDuration(mergedPath)) || curDurs[0];
+  return { mergedPath, totalTimelineDur: dur };
+}
+
 async function assembleFinalVideo({
   segmentFiles,
   segmentDurations,
@@ -506,54 +646,30 @@ async function assembleFinalVideo({
   const transMode = s.transition || 'fade';
   const transDur = transMode === 'cut' ? 0 : Math.min(0.8, Number(s.transitionDurationSec) || 0.55);
 
-  const inputs = [];
-  for (const seg of segmentFiles) {
-    inputs.push('-i', seg);
-  }
+  console.log(`Unindo ${segmentFiles.length} clipes...`);
+  const { mergedPath, totalTimelineDur } = await mergeSegmentsSafely({
+    segmentFiles,
+    segmentDurations,
+    transMode,
+    transDur,
+    fps,
+    gpu,
+  });
 
+  const inputs = ['-i', mergedPath];
   const hasMusic = Boolean(musicPath && fs.existsSync(musicPath));
-  const musicInputIdx = segmentFiles.length;
   if (hasMusic) {
     const musicOffset = Math.max(0, Number(project.music?.offsetSec) || 0);
-    inputs.push('-stream_loop', '-1', '-ss', musicOffset.toFixed(2), '-i', musicPath);
+    inputs.push(
+      '-vn',
+      '-ss', musicOffset.toFixed(2),
+      '-stream_loop', '-1',
+      '-t', totalTimelineDur.toFixed(3),
+      '-i', musicPath
+    );
   }
 
   const filterLines = [];
-  const n = segmentFiles.length;
-  let totalTimelineDur = 0;
-
-  if (n === 1) {
-    filterLines.push('[0:v]copy[vbase]');
-    filterLines.push('[0:a]acopy[abase]');
-    totalTimelineDur = segmentDurations[0];
-  } else if (transDur <= 0) {
-    const concatIns = segmentFiles.map((_, i) => `[${i}:v][${i}:a]`).join('');
-    filterLines.push(`${concatIns}concat=n=${n}:v=1:a=1[vbase][abase]`);
-    totalTimelineDur = segmentDurations.reduce((a, b) => a + b, 0);
-  } else {
-    const xfadeName = transMode === 'black' ? 'fadeblack' : 'fade';
-    let curV = '[0:v]';
-    let curA = '[0:a]';
-    let accDur = segmentDurations[0];
-
-    for (let i = 1; i < n; i += 1) {
-      const d = Math.min(transDur, Math.min(accDur, segmentDurations[i]) * 0.45);
-      const offset = Math.max(0, accDur - d);
-      const outV = i === n - 1 ? '[vbase]' : `[xv${i}]`;
-      const outA = i === n - 1 ? '[abase]' : `[xa${i}]`;
-      filterLines.push(
-        `${curV}[${i}:v]xfade=transition=${xfadeName}:duration=${d.toFixed(3)}:offset=${offset.toFixed(3)}${outV}`
-      );
-      filterLines.push(
-        `${curA}[${i}:a]acrossfade=d=${d.toFixed(3)}:c1=tri:c2=tri${outA}`
-      );
-      curV = outV;
-      curA = outA;
-      accDur = offset + segmentDurations[i];
-    }
-    totalTimelineDur = accDur;
-  }
-
   // Overlays (Opening title + discreet Paróquia watermark)
   const unit = Math.min(width, height);
   const titleFont = resolveWindowsFont([
@@ -568,7 +684,7 @@ async function assembleFinalVideo({
     'C:\\Windows\\Fonts\\arialbd.ttf',
   ]);
 
-  let curVLabel = '[vbase]';
+  let curVLabel = '[0:v]';
   const overlayFilters = [];
 
   if (s.showTitle && (s.titleText || project.albumName)) {
@@ -581,7 +697,6 @@ async function assembleFinalVideo({
     const alphaExpr =
       "if(lt(t,0.55),t/0.55,if(lt(t,2.65),1,if(lt(t,3.4),(3.4-t)/0.75,0)))";
 
-    // Subtle dark band during opening title
     overlayFilters.push(
       `drawbox=x=0:y=${Math.round(height * 0.68)}:w=iw:h=${Math.round(
         height * 0.24
@@ -613,18 +728,18 @@ async function assembleFinalVideo({
 
   if (overlayFilters.length > 0) {
     filterLines.push(
-      `${curVLabel}${overlayFilters.join(',')},format=yuv420p[vfinal]`
+      `[0:v]${overlayFilters.join(',')},format=yuv420p[vfinal]`
     );
     curVLabel = '[vfinal]';
   }
 
   // Audio mix with background music
-  let curALabel = '[abase]';
+  let curALabel = '[0:a]';
   if (hasMusic) {
     const musicVol = Math.max(0, Math.min(1, Number(project.music?.volume ?? 0.75)));
     const fadeOutStart = Math.max(0, totalTimelineDur - 1.8);
     filterLines.push(
-      `[${musicInputIdx}:a]atrim=0:${totalTimelineDur.toFixed(
+      `[1:a]atrim=0:${totalTimelineDur.toFixed(
         3
       )},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${musicVol.toFixed(
         3
@@ -633,13 +748,10 @@ async function assembleFinalVideo({
       )}:d=1.8[amusic]`
     );
     filterLines.push(
-      `[abase][amusic]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[afinal]`
+      `[0:a][amusic]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[afinal]`
     );
     curALabel = '[afinal]';
   }
-
-  const filterScriptPath = path.join(TEMP_DIR, 'final_filter.txt');
-  await fsp.writeFile(filterScriptPath, filterLines.join(';\n'), 'utf8');
 
   const args = [
     '-y',
@@ -647,7 +759,15 @@ async function assembleFinalVideo({
     '-loglevel', 'warning',
     '-stats',
     ...inputs,
-    '-/filter_complex', filterScriptPath,
+  ];
+
+  if (filterLines.length > 0) {
+    const filterScriptPath = path.join(TEMP_DIR, 'final_filter.txt');
+    await fsp.writeFile(filterScriptPath, filterLines.join(';\n'), 'utf8');
+    args.push('-/filter_complex', filterScriptPath);
+  }
+
+  args.push(
     '-map', curVLabel,
     '-map', curALabel,
     '-r', String(fps),
@@ -657,10 +777,10 @@ async function assembleFinalVideo({
     '-ac', '2',
     '-b:a', '192k',
     '-movflags', '+faststart',
-    outputPath,
-  ];
+    outputPath
+  );
 
-  console.log(`\nMontando vídeo final (${totalTimelineDur.toFixed(1)}s) com ${gpu.label}...`);
+  console.log(`Finalizando vídeo (${totalTimelineDur.toFixed(1)}s) com ${gpu.label}...`);
   await runCmd('ffmpeg', args, { inherit: true });
   return totalTimelineDur;
 }
@@ -848,13 +968,21 @@ async function main() {
 
     // Clean previous temp segments
     for (const f of fs.readdirSync(TEMP_DIR)) {
-      if (f.startsWith('seg_') || f === 'final_filter.txt') {
+      if (
+        f.startsWith('seg_') ||
+        f.startsWith('merge_') ||
+        f === 'merged_timeline.mp4' ||
+        f === 'concat_list.txt' ||
+        f === 'final_filter.txt'
+      ) {
         fs.unlinkSync(path.join(TEMP_DIR, f));
       }
     }
 
     // 2. Render each normalized segment with GPU hardware encoding
     const t0 = Date.now();
+    const transMode = s.transition || 'fade';
+    const transDur = transMode === 'cut' ? 0 : Math.min(0.8, Number(s.transitionDurationSec) || 0.55);
     console.log(`2/3 Normalizando ${project.clips.length} clipes com ${gpu.label}...`);
     const segmentFiles = [];
     const segmentDurations = [];
@@ -873,6 +1001,8 @@ async function main() {
         height,
         fps,
         fit,
+        transition: transMode,
+        transDur,
         origVolume,
         gpu,
       });
