@@ -544,6 +544,30 @@
     });
   }
 
+  function prepareSharpPhotoSurface(imgEl) {
+    const nw = imgEl.naturalWidth || 0;
+    const nh = imgEl.naturalHeight || 0;
+    if (!nw || !nh) return { imgEl, width: nw, height: nh };
+
+    // Keep up to 2800px on the longest side so even 9:16 vertical crops of landscape DSLR photos stay razor-sharp
+    const maxLongSide = 2800;
+    if (Math.max(nw, nh) <= maxLongSide) {
+      return { imgEl, width: nw, height: nh };
+    }
+
+    const scale = maxLongSide / Math.max(nw, nh);
+    const tw = Math.round(nw * scale);
+    const th = Math.round(nh * scale);
+    const off = document.createElement('canvas');
+    off.width = tw;
+    off.height = th;
+    const octx = off.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(imgEl, 0, 0, tw, th);
+    return { imgEl: off, width: tw, height: th };
+  }
+
   async function ensureClipLoaded(clip) {
     const cached = state.mediaCache.get(clip.id);
     if (cached) {
@@ -558,12 +582,13 @@
 
     if (clip.type === 'photo') {
       if (clip.isLocal && clip.localBlobUrl) {
-        const imgEl = await loadImageEl(clip.localBlobUrl);
+        const rawImg = await loadImageEl(clip.localBlobUrl);
+        const sharp = prepareSharpPhotoSurface(rawImg);
         const entry = {
           blobUrl: clip.localBlobUrl,
-          imgEl,
-          width: imgEl.naturalWidth,
-          height: imgEl.naturalHeight,
+          imgEl: sharp.imgEl,
+          width: sharp.width,
+          height: sharp.height,
         };
         state.mediaCache.set(clip.id, entry);
         return entry;
@@ -574,22 +599,34 @@
       if (token) headers['X-Google-Token'] = token;
 
       let blob = null;
-      const thumbRes = await fetch(
-        `/api/curation/thumb/${encodeURIComponent(clip.id)}?sz=1400`,
-        { credentials: 'same-origin', headers }
-      );
-      if (thumbRes.ok) {
-        blob = await thumbRes.blob();
-      } else if (token) {
-        // Direct authenticated fallback from Google Drive API (CORS)
-        const directRes = await fetch(
-          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
-            clip.id
-          )}?alt=media&supportsAllDrives=true`,
-          { headers: { Authorization: `Bearer ${token}` } }
+      // 1. Prioritize ORIGINAL full-resolution photo directly from Google Drive API (zero thumbnail compression!)
+      if (token) {
+        try {
+          const directRes = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+              clip.id
+            )}?alt=media&supportsAllDrives=true`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          if (directRes.ok) {
+            const ct = (directRes.headers.get('content-type') || '').toLowerCase();
+            if (!ct || ct.startsWith('image/')) {
+              blob = await directRes.blob();
+            }
+          }
+        } catch {
+          // fallback to high-res thumbnail proxy below
+        }
+      }
+
+      // 2. Fallback: high-resolution proxy (2600px wide)
+      if (!blob || blob.size === 0) {
+        const thumbRes = await fetch(
+          `/api/curation/thumb/${encodeURIComponent(clip.id)}?sz=2600`,
+          { credentials: 'same-origin', headers }
         );
-        if (directRes.ok) {
-          blob = await directRes.blob();
+        if (thumbRes.ok) {
+          blob = await thumbRes.blob();
         }
       }
 
@@ -598,12 +635,16 @@
       }
 
       const blobUrl = URL.createObjectURL(blob);
-      const imgEl = await loadImageEl(blobUrl);
+      const rawImg = await loadImageEl(blobUrl);
+      const sharp = prepareSharpPhotoSurface(rawImg);
+      if (sharp.imgEl !== rawImg) {
+        URL.revokeObjectURL(blobUrl);
+      }
       const entry = {
-        blobUrl,
-        imgEl,
-        width: imgEl.naturalWidth,
-        height: imgEl.naturalHeight,
+        blobUrl: sharp.imgEl === rawImg ? blobUrl : '',
+        imgEl: sharp.imgEl,
+        width: sharp.width,
+        height: sharp.height,
       };
       state.mediaCache.set(clip.id, entry);
       return entry;
@@ -700,6 +741,8 @@
     const ch = canvas.height;
 
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
     if (fitMode === 'blur') {
@@ -1130,9 +1173,9 @@
         ...audioDest.stream.getAudioTracks(),
       ]);
 
-      const bitrate = Number(qualitySelect.value) === 1080 ? 8_500_000 : 5_500_000;
+      const bitrate = Number(qualitySelect.value) === 1080 ? 14_000_000 : 8_000_000;
       const recOptions = chosenMime
-        ? { mimeType: chosenMime, videoBitsPerSecond: bitrate, audioBitsPerSecond: 128_000 }
+        ? { mimeType: chosenMime, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192_000 }
         : { videoBitsPerSecond: bitrate };
 
       activeRecorder = new MediaRecorder(combined, recOptions);

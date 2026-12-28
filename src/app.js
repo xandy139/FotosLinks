@@ -873,7 +873,7 @@ async function handleApi(req, res, pathname, url) {
     const accessToken = getGoogleTokenHeader(req);
     const rawSz = Number.parseInt(url.searchParams.get('sz') || '320', 10);
     const sz = Number.isFinite(rawSz)
-      ? Math.min(Math.max(rawSz, 120), 1600)
+      ? Math.min(Math.max(rawSz, 120), 3200)
       : 320;
 
     const candidates = [
