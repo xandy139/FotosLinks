@@ -54,7 +54,7 @@
     initialized: false,
     albums: [],
     hasGeminiApiKey: false,
-    geminiModel: 'gemini-2.5-flash',
+    geminiModel: 'gemini-3.5-flash-lite',
     googleOAuthClientId: '',
     oauthClientIdFromEnv: false,
     oauth: {
@@ -2082,7 +2082,7 @@
     try {
       const cfg = await curationApi('/api/curation/config');
       state.hasGeminiApiKey = Boolean(cfg.hasGeminiApiKey);
-      state.geminiModel = cfg.geminiModel || 'gemini-2.5-flash';
+      state.geminiModel = cfg.geminiModel || 'gemini-3.5-flash-lite';
       state.googleOAuthClientId = cfg.googleOAuthClientId || '';
       state.oauthClientIdFromEnv = Boolean(cfg.oauthClientIdFromEnv);
       if (state.hasGeminiApiKey) {

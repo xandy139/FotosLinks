@@ -61,7 +61,7 @@ export const config = {
   googleDriveApiKey: (process.env.GOOGLE_DRIVE_API_KEY || '').trim(),
   googleOAuthClientId: (process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
   defaultRootFolderUrl: (process.env.DRIVE_ROOT_FOLDER_URL || '').trim(),
   publicDir: path.join(ROOT_DIR, 'public'),
 };

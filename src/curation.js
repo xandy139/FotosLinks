@@ -150,7 +150,7 @@ export async function analyzePhotosWithGemini({
     });
   }
 
-  const model = config.geminiModel || 'gemini-2.5-flash';
+  const model = config.geminiModel || 'gemini-3.5-flash-lite';
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
@@ -364,7 +364,7 @@ ${manifest.join('\n')}`;
     });
   }
 
-  const model = config.geminiModel || 'gemini-2.5-flash';
+  const model = config.geminiModel || 'gemini-3.5-flash-lite';
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
