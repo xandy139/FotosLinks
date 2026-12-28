@@ -1001,6 +1001,39 @@
     </div>
   </div>
 
+  <!-- Modal de Visualização Ampliada (Estúdio de Vídeo & Reels) -->
+  <div id="vs-lightbox" class="modal-backdrop curator-lightbox hidden" role="dialog" aria-modal="true" aria-label="Visualizar mídia">
+    <div class="curator-lb-card">
+      <div class="curator-lb-top">
+        <div class="curator-lb-meta">
+          <strong id="vs-lb-name">foto.jpg</strong>
+          <span id="vs-lb-sub" class="curator-lb-sub"></span>
+        </div>
+        <div class="curator-lb-top-actions">
+          <a id="vs-lb-drive" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Abrir no Drive ↗</a>
+          <button id="vs-lb-close" type="button" class="icon-btn" aria-label="Fechar">&times;</button>
+        </div>
+      </div>
+
+      <div class="curator-lb-stage">
+        <button id="vs-lb-prev" type="button" class="curator-lb-nav curator-lb-prev" aria-label="Anterior">&#8249;</button>
+        <img id="vs-lb-img" alt="" class="hidden" />
+        <video id="vs-lb-video" controls playsinline class="vs-lb-video hidden"></video>
+        <iframe id="vs-lb-iframe" class="vs-lb-iframe hidden" allow="autoplay; fullscreen" allowfullscreen title="Prévia do vídeo"></iframe>
+        <button id="vs-lb-next" type="button" class="curator-lb-nav curator-lb-next" aria-label="Próxima">&#8250;</button>
+      </div>
+
+      <div class="curator-lb-footer">
+        <div class="curator-lb-info">
+          <span class="curator-lb-shortcut">Atalhos: ← → navegar • Esc fechar</span>
+        </div>
+        <div class="curator-lb-controls">
+          <button id="vs-lb-add" type="button" class="btn btn-primary">+ Adicionar à linha do tempo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast de feedback -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 

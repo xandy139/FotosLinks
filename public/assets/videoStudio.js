@@ -37,6 +37,9 @@
     activePlayUid: '',
     dragSourceUid: '',
 
+    lightboxList: [],
+    lightboxIndex: -1,
+
     lastOutput: {
       blob: null,
       url: '',
@@ -129,6 +132,19 @@
   const downloadLink = document.getElementById('vs-download-link');
   const uploadDriveBtn = document.getElementById('vs-upload-drive-btn');
   const outputVideo = document.getElementById('vs-output-video');
+
+  // Lightbox DOM
+  const vsLbModal = document.getElementById('vs-lightbox');
+  const vsLbName = document.getElementById('vs-lb-name');
+  const vsLbSub = document.getElementById('vs-lb-sub');
+  const vsLbDrive = document.getElementById('vs-lb-drive');
+  const vsLbClose = document.getElementById('vs-lb-close');
+  const vsLbPrev = document.getElementById('vs-lb-prev');
+  const vsLbNext = document.getElementById('vs-lb-next');
+  const vsLbImg = document.getElementById('vs-lb-img');
+  const vsLbVideo = document.getElementById('vs-lb-video');
+  const vsLbIframe = document.getElementById('vs-lb-iframe');
+  const vsLbAdd = document.getElementById('vs-lb-add');
 
   // Reusable hidden playback video + Web Audio graph
   const playVideoEl = document.createElement('video');
@@ -1540,10 +1556,16 @@
 
       const thumb = document.createElement('div');
       thumb.className = 'vs-media-thumb';
+      thumb.title = 'Clique para ampliar';
 
       const img = document.createElement('img');
       applyThumbWithFallback(img, item);
       thumb.append(img);
+
+      thumb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMediaLightbox(item.id, list);
+      });
 
       const badge = document.createElement('span');
       badge.className = 'vs-media-badge';
@@ -1620,12 +1642,17 @@
 
       const thumb = document.createElement('div');
       thumb.className = 'vs-clip-thumb';
+      thumb.title = 'Clique para ampliar';
       const img = document.createElement('img');
       applyThumbWithFallback(img, clip);
       const idxBadge = document.createElement('span');
       idxBadge.className = 'vs-clip-index';
       idxBadge.textContent = `#${idx + 1}`;
       thumb.append(img, idxBadge);
+      thumb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMediaLightbox(clip.id, state.timeline);
+      });
 
       const main = document.createElement('div');
       main.className = 'vs-clip-main';
@@ -1854,6 +1881,156 @@
       hideProgress();
       setBusy(false);
     }
+  }
+
+  /* ==================== MEDIA LIGHTBOX POPUP ==================== */
+  function openMediaLightbox(itemId, list) {
+    if (!vsLbModal || !Array.isArray(list) || list.length === 0) return;
+    const idx = list.findIndex((it) => it.id === itemId);
+    if (idx === -1) return;
+    state.lightboxList = list;
+    state.lightboxIndex = idx;
+    renderMediaLightbox();
+    vsLbModal.classList.remove('hidden');
+  }
+
+  function closeMediaLightbox() {
+    if (!vsLbModal) return;
+    vsLbModal.classList.add('hidden');
+    state.lightboxIndex = -1;
+    try {
+      vsLbVideo.pause();
+      vsLbVideo.src = '';
+    } catch {
+      // ignore
+    }
+    vsLbIframe.src = 'about:blank';
+  }
+
+  function renderMediaLightbox() {
+    const item = state.lightboxList[state.lightboxIndex];
+    if (!item) return;
+
+    vsLbName.textContent = item.name || 'Mídia';
+    const dims =
+      item.width && item.height ? `${item.width}×${item.height}` : '';
+    const dur =
+      item.type === 'video'
+        ? formatShortDur(item.durationMs || (item.naturalDuration || 0) * 1000)
+        : '';
+    const pos = `${state.lightboxIndex + 1} de ${state.lightboxList.length}`;
+    vsLbSub.textContent = [
+      item.type === 'video' ? 'Vídeo' : 'Foto',
+      pos,
+      dims,
+      dur,
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    if (item.viewUrl && !item.isLocal) {
+      vsLbDrive.href = item.viewUrl;
+      vsLbDrive.classList.remove('hidden');
+    } else {
+      vsLbDrive.classList.add('hidden');
+    }
+
+    // Reset media viewers
+    vsLbImg.classList.add('hidden');
+    vsLbVideo.classList.add('hidden');
+    vsLbIframe.classList.add('hidden');
+    try {
+      vsLbVideo.pause();
+      vsLbVideo.src = '';
+    } catch {
+      // ignore
+    }
+    vsLbIframe.src = 'about:blank';
+
+    if (item.type === 'video') {
+      if (item.isLocal && item.localBlobUrl) {
+        vsLbVideo.src = item.localBlobUrl;
+        vsLbVideo.classList.remove('hidden');
+      } else {
+        vsLbIframe.src =
+          item.previewUrl ||
+          `https://drive.google.com/file/d/${encodeURIComponent(item.id)}/preview`;
+        vsLbIframe.classList.remove('hidden');
+      }
+    } else {
+      // Photo in high resolution
+      vsLbImg.classList.remove('hidden');
+      vsLbImg.alt = item.name || 'Foto';
+      vsLbImg.referrerPolicy = 'no-referrer';
+      if (item.isLocal && item.localBlobUrl) {
+        vsLbImg.src = item.localBlobUrl;
+      } else {
+        const encodedId = encodeURIComponent(item.id);
+        const hiResList = [
+          `/api/curation/thumb/${encodedId}?sz=1600`,
+          `https://lh3.googleusercontent.com/d/${encodedId}=w1600`,
+          item.fullUrl || `https://drive.google.com/thumbnail?id=${encodedId}&sz=w1600`,
+        ].filter(Boolean);
+        let hiIdx = 0;
+        vsLbImg.onerror = () => {
+          hiIdx += 1;
+          if (hiIdx < hiResList.length) {
+            vsLbImg.src = hiResList[hiIdx];
+          }
+        };
+        vsLbImg.src = hiResList[0];
+      }
+    }
+
+    const alreadyInTimeline = state.timeline.some((c) => c.id === item.id);
+    vsLbAdd.textContent = alreadyInTimeline
+      ? '✓ Na linha do tempo (Adicionar de novo)'
+      : '+ Adicionar à linha do tempo';
+    vsLbAdd.className = alreadyInTimeline ? 'btn btn-secondary' : 'btn btn-primary';
+
+    vsLbPrev.disabled = state.lightboxIndex <= 0;
+    vsLbNext.disabled = state.lightboxIndex >= state.lightboxList.length - 1;
+  }
+
+  if (vsLbModal) {
+    vsLbClose.addEventListener('click', closeMediaLightbox);
+    vsLbModal.addEventListener('click', (e) => {
+      if (e.target === vsLbModal) closeMediaLightbox();
+    });
+    vsLbPrev.addEventListener('click', () => {
+      if (state.lightboxIndex > 0) {
+        state.lightboxIndex -= 1;
+        renderMediaLightbox();
+      }
+    });
+    vsLbNext.addEventListener('click', () => {
+      if (state.lightboxIndex < state.lightboxList.length - 1) {
+        state.lightboxIndex += 1;
+        renderMediaLightbox();
+      }
+    });
+    vsLbAdd.addEventListener('click', () => {
+      const item = state.lightboxList[state.lightboxIndex];
+      if (!item) return;
+      addMediaToTimeline(item);
+      renderMediaLightbox();
+      callbacks.showToast(`"${item.name}" adicionado à linha do tempo!`);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (vsLbModal.classList.contains('hidden')) return;
+      if (e.key === 'Escape') {
+        closeMediaLightbox();
+      } else if (e.key === 'ArrowLeft' && state.lightboxIndex > 0) {
+        state.lightboxIndex -= 1;
+        renderMediaLightbox();
+      } else if (
+        e.key === 'ArrowRight' &&
+        state.lightboxIndex < state.lightboxList.length - 1
+      ) {
+        state.lightboxIndex += 1;
+        renderMediaLightbox();
+      }
+    });
   }
 
   /* ==================== EVENTS ==================== */

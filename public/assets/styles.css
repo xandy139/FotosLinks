@@ -2371,3 +2371,34 @@ select:focus {
     position: static;
   }
 }
+
+/* Popup de visualização ampliada no Estúdio de Vídeo */
+.vs-media-thumb,
+.vs-clip-thumb {
+  cursor: zoom-in;
+}
+
+.vs-media-thumb img,
+.vs-clip-thumb img {
+  transition: transform 0.18s ease;
+}
+
+.vs-media-thumb:hover img,
+.vs-clip-thumb:hover img {
+  transform: scale(1.04);
+}
+
+.vs-lb-video {
+  max-width: 100%;
+  max-height: 66vh;
+  background: #000000;
+  border-radius: 6px;
+}
+
+.vs-lb-iframe {
+  width: 100%;
+  height: 64vh;
+  max-width: 860px;
+  border: none;
+  background: #000000;
+}
