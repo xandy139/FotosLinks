@@ -1102,7 +1102,7 @@ async function handleApi(req, res, pathname, url) {
         getFolderMetadata(folderId, { accessToken }),
         listRawSubfolders(folderId, { accessToken }),
         listAllFolderVideos(folderId, { accessToken, maxVideos: 200 }),
-        listAllFolderPhotos(folderId, { accessToken, maxPhotos: 120 }),
+        listAllFolderPhotos(folderId, { accessToken, maxPhotos: 1500 }),
       ]);
 
       const visibleSubfolders = rawSubs.filter((s) => !s.isHidden);

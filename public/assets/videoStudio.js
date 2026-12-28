@@ -16,7 +16,7 @@
     videos: [],
     photos: [],
     localMedia: [],
-    libraryTab: 'videos', // 'videos' | 'photos'
+    libraryTab: 'all', // 'all' | 'videos' | 'photos'
 
     timeline: [], // [{ uid, id, type, name, thumbUrl, isLocal, localBlobUrl, naturalDuration, trimStart, trimEnd, muted, reason }]
     mediaCache: new Map(), // id -> { blobUrl, imgEl, naturalDuration, width, height }
@@ -81,6 +81,7 @@
   const cancelBtn = document.getElementById('vs-cancel-btn');
 
   const mediaTabsWrap = document.querySelector('.vs-media-tabs');
+  const allCountEl = document.getElementById('vs-all-count');
   const videosCountEl = document.getElementById('vs-videos-count');
   const photosCountEl = document.getElementById('vs-photos-count');
   const libraryEmpty = document.getElementById('vs-library-empty');
@@ -1334,6 +1335,7 @@
           id: src.id,
           type: src.type,
           name: src.name,
+          apiThumbUrl: src.apiThumbUrl || '',
           thumbUrl: src.thumbUrl,
           isLocal: false,
           localBlobUrl: '',
@@ -1399,6 +1401,7 @@
       id: item.id,
       type: item.type,
       name: item.name,
+      apiThumbUrl: item.apiThumbUrl || '',
       thumbUrl: item.thumbUrl,
       isLocal: Boolean(item.isLocal),
       localBlobUrl: item.localBlobUrl || '',
@@ -1444,6 +1447,46 @@
     }
   }
 
+  function applyThumbWithFallback(img, item) {
+    img.alt = item.name || 'Mídia';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+
+    if (item.isLocal) {
+      img.src = item.thumbUrl || item.localBlobUrl || '';
+      return;
+    }
+
+    const encodedId = encodeURIComponent(item.id);
+    const candidates = [
+      item.apiThumbUrl || '',
+      `/api/curation/thumb/${encodedId}?sz=420`,
+      `https://lh3.googleusercontent.com/d/${encodedId}=w480`,
+      `https://drive.google.com/thumbnail?id=${encodedId}&sz=w480`,
+    ].filter(Boolean);
+
+    let idx = 0;
+    const fallbackSvg =
+      'data:image/svg+xml;utf8,' +
+      encodeURIComponent(
+        item.type === 'video'
+          ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#0f172a"/><polygon points="66,40 106,60 66,80" fill="#94a3b8"/></svg>'
+          : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#1e293b"/><circle cx="62" cy="46" r="10" fill="#64748b"/><polygon points="32,96 70,58 96,82 114,66 136,96" fill="#475569"/></svg>'
+      );
+
+    img.addEventListener('error', () => {
+      idx += 1;
+      if (idx < candidates.length) {
+        img.src = candidates[idx];
+      } else if (img.src !== fallbackSvg) {
+        img.src = fallbackSvg;
+      }
+    });
+
+    img.src = candidates[0] || fallbackSvg;
+  }
+
   function renderLibrary() {
     const allVideos = [
       ...state.localMedia.filter((m) => m.type === 'video'),
@@ -1453,7 +1496,9 @@
       ...state.localMedia.filter((m) => m.type === 'photo'),
       ...state.photos,
     ];
+    const allItems = [...allVideos, ...allPhotos];
 
+    if (allCountEl) allCountEl.textContent = String(allItems.length);
     videosCountEl.textContent = String(allVideos.length);
     photosCountEl.textContent = String(allPhotos.length);
 
@@ -1461,7 +1506,12 @@
       tab.classList.toggle('is-active', tab.dataset.vsTab === state.libraryTab);
     }
 
-    const list = state.libraryTab === 'videos' ? allVideos : allPhotos;
+    const list =
+      state.libraryTab === 'videos'
+        ? allVideos
+        : state.libraryTab === 'photos'
+          ? allPhotos
+          : allItems;
     const inTimelineIds = new Set(state.timeline.map((c) => c.id));
     libraryGrid.innerHTML = '';
 
@@ -1470,7 +1520,9 @@
       libraryEmptyTitle.textContent =
         state.libraryTab === 'videos'
           ? 'Nenhum take de vídeo (.mp4) nesta pasta'
-          : 'Nenhuma foto nesta pasta';
+          : state.libraryTab === 'photos'
+            ? 'Nenhuma foto nesta pasta'
+            : 'Nenhuma foto ou vídeo encontrado nesta pasta';
       libraryEmptySub.textContent =
         state.libraryTab === 'videos'
           ? 'Você pode montar um Reels incrível usando a aba "Fotos do Álbum" ou subir takes pelo botão "+ Subir mídia do PC".'
@@ -1490,20 +1542,12 @@
       thumb.className = 'vs-media-thumb';
 
       const img = document.createElement('img');
-      img.src = item.thumbUrl;
-      img.alt = item.name;
-      img.loading = 'lazy';
-      img.addEventListener('error', () => {
-        if (!img.dataset.fb && !item.isLocal) {
-          img.dataset.fb = '1';
-          img.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(item.id)}=w480`;
-        }
-      });
+      applyThumbWithFallback(img, item);
       thumb.append(img);
 
       const badge = document.createElement('span');
       badge.className = 'vs-media-badge';
-      badge.textContent = item.type === 'video' ? 'Vídeo' : 'Foto';
+      badge.textContent = item.type === 'video' ? '▶ Vídeo' : 'Foto';
       thumb.append(badge);
 
       const durStr = formatShortDur(item.durationMs || (item.naturalDuration || 0) * 1000);
@@ -1577,8 +1621,7 @@
       const thumb = document.createElement('div');
       thumb.className = 'vs-clip-thumb';
       const img = document.createElement('img');
-      img.src = clip.thumbUrl;
-      img.alt = clip.name;
+      applyThumbWithFallback(img, clip);
       const idxBadge = document.createElement('span');
       idxBadge.className = 'vs-clip-index';
       idxBadge.textContent = `#${idx + 1}`;
@@ -1801,8 +1844,8 @@
         }
       }
 
-      // Default to Videos tab if album has videos, otherwise Photos tab
-      state.libraryTab = state.videos.length > 0 ? 'videos' : 'photos';
+      // Mostra todas as mídias (vídeos + fotos) juntas por padrão
+      state.libraryTab = 'all';
       renderAll();
       renderStillPreview();
     } catch (err) {

@@ -603,7 +603,7 @@ export async function listAllFolderPhotos(
       pageSize: String(pageSize),
       orderBy: 'name asc',
       fields:
-        'nextPageToken,files(id,name,mimeType,size,createdTime,imageMediaMetadata(width,height,time),webContentLink)',
+        'nextPageToken,files(id,name,mimeType,size,createdTime,thumbnailLink,imageMediaMetadata(width,height,time),webContentLink)',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
     });
@@ -611,6 +611,9 @@ export async function listAllFolderPhotos(
 
     const data = await driveFetch(`?${params.toString()}`, { accessToken });
     for (const file of data.files || []) {
+      const apiThumbUrl = file.thumbnailLink
+        ? String(file.thumbnailLink).replace(/=s\d+$/, '=s480')
+        : '';
       photos.push({
         id: String(file.id),
         name: String(file.name || 'Foto'),
@@ -622,6 +625,7 @@ export async function listAllFolderPhotos(
           file.imageMediaMetadata?.time || file.createdTime || ''
         ),
         createdTime: String(file.createdTime || ''),
+        apiThumbUrl,
         thumbUrl: buildThumbUrl(file.id, 480),
         fullUrl: buildThumbUrl(file.id, 1800),
         downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
@@ -661,7 +665,7 @@ export async function listAllFolderVideos(
       pageSize: String(pageSize),
       orderBy: 'name asc',
       fields:
-        'nextPageToken,files(id,name,mimeType,size,createdTime,videoMediaMetadata(width,height,durationMillis),webContentLink)',
+        'nextPageToken,files(id,name,mimeType,size,createdTime,thumbnailLink,videoMediaMetadata(width,height,durationMillis),webContentLink)',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
     });
@@ -669,6 +673,9 @@ export async function listAllFolderVideos(
 
     const data = await driveFetch(`?${params.toString()}`, { accessToken });
     for (const file of data.files || []) {
+      const apiThumbUrl = file.thumbnailLink
+        ? String(file.thumbnailLink).replace(/=s\d+$/, '=s480')
+        : '';
       videos.push({
         id: String(file.id),
         type: 'video',
@@ -679,6 +686,7 @@ export async function listAllFolderVideos(
         height: Number(file.videoMediaMetadata?.height) || 0,
         durationMs: Number(file.videoMediaMetadata?.durationMillis) || 0,
         createdTime: String(file.createdTime || ''),
+        apiThumbUrl,
         thumbUrl: buildThumbUrl(file.id, 480),
         previewUrl: buildDriveFilePreviewUrl(file.id),
         downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
