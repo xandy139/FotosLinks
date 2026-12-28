@@ -23,6 +23,7 @@ import {
   listSubfoldersWithCovers,
   listRawSubfolders,
   listAllFolderPhotos,
+  listAllFolderVideos,
   listFolderContents,
   listFolderPreviewPhotos,
   buildPhotosFromIds,
@@ -40,6 +41,7 @@ import {
 import {
   hasGeminiApiKey,
   analyzePhotosWithGemini,
+  planVideoReelWithGemini,
   CurationApiError,
 } from './curation.js';
 import { formatDriveFolderDisplay } from './textFormat.js';
@@ -81,6 +83,10 @@ const STATIC_FILES = {
   },
   '/assets/curator.js': {
     file: 'assets/curator.js',
+    type: 'application/javascript; charset=utf-8',
+  },
+  '/assets/videoStudio.js': {
+    file: 'assets/videoStudio.js',
     type: 'application/javascript; charset=utf-8',
   },
   '/assets/gallery.css': {
@@ -1040,6 +1046,84 @@ async function handleApi(req, res, pathname, url) {
       });
     } catch (err) {
       return handleKnownError(res, err, 'Erro ao mover fotos no Google Drive.');
+    }
+  }
+
+  const videoAlbumMatch = pathname.match(
+    /^\/api\/video\/album\/([a-zA-Z0-9_-]{10,})$/
+  );
+  if (videoAlbumMatch && method === 'GET') {
+    const folderId = videoAlbumMatch[1];
+    const accessToken = getGoogleTokenHeader(req);
+    try {
+      const [meta, rawSubs, videos, photos] = await Promise.all([
+        getFolderMetadata(folderId, { accessToken }),
+        listRawSubfolders(folderId, { accessToken }),
+        listAllFolderVideos(folderId, { accessToken, maxVideos: 200 }),
+        listAllFolderPhotos(folderId, { accessToken, maxPhotos: 120 }),
+      ]);
+
+      const visibleSubfolders = rawSubs.filter((s) => !s.isHidden);
+      return sendJson(res, 200, {
+        folder: {
+          id: meta.id,
+          name: meta.name,
+        },
+        subfolders: visibleSubfolders.map((s) => ({
+          id: s.id,
+          name: s.name,
+        })),
+        videos,
+        photos: photos.map((p) => ({
+          ...p,
+          type: 'photo',
+        })),
+      });
+    } catch (err) {
+      return handleKnownError(
+        res,
+        err,
+        'Erro ao carregar takes e fotos para o estúdio de vídeo.'
+      );
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/video/ai-storyboard') {
+    let body;
+    try {
+      body = await readJsonBody(req, MAX_CURATION_BODY_BYTES);
+    } catch (err) {
+      if (err?.message === 'PAYLOAD_TOO_LARGE') {
+        return sendJson(res, 413, {
+          error: 'Pacote de miniaturas grande demais. Tente novamente.',
+        });
+      }
+      return sendJson(res, 400, { error: 'Corpo da requisição inválido.' });
+    }
+
+    const albumName = String(body.albumName || '').slice(0, 120);
+    const targetDurationSec = Number(body.targetDurationSec) || 35;
+    const aspectRatio = ['9:16', '4:5', '16:9'].includes(body.aspectRatio)
+      ? body.aspectRatio
+      : '9:16';
+    const mediaItems = Array.isArray(body.mediaItems) ? body.mediaItems : [];
+
+    if (mediaItems.length === 0) {
+      return sendJson(res, 400, {
+        error: 'Nenhum take ou foto enviado para o roteiro IA.',
+      });
+    }
+
+    try {
+      const plan = await planVideoReelWithGemini({
+        albumName,
+        targetDurationSec,
+        aspectRatio,
+        mediaItems,
+      });
+      return sendJson(res, 200, plan);
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao gerar roteiro com Gemini IA.');
     }
   }
 

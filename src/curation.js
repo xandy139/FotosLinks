@@ -268,3 +268,199 @@ export async function analyzePhotosWithGemini({
     results: normalized,
   };
 }
+
+const STORYBOARD_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    suggestedTitle: { type: 'STRING' },
+    suggestedSubtitle: { type: 'STRING' },
+    rationale: { type: 'STRING' },
+    clips: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          clipDurationSec: { type: 'NUMBER' },
+          reason: { type: 'STRING' },
+        },
+        required: ['id', 'clipDurationSec', 'reason'],
+      },
+    },
+  },
+  required: ['suggestedTitle', 'suggestedSubtitle', 'rationale', 'clips'],
+};
+
+export async function planVideoReelWithGemini({
+  albumName = '',
+  targetDurationSec = 35,
+  aspectRatio = '9:16',
+  mediaItems = [],
+}) {
+  if (!config.geminiApiKey) {
+    throw new CurationApiError(
+      'Chave GEMINI_API_KEY não configurada nas variáveis de ambiente.',
+      503
+    );
+  }
+
+  if (!Array.isArray(mediaItems) || mediaItems.length === 0) {
+    throw new CurationApiError(
+      'Nenhum take ou foto enviado para montar o roteiro.',
+      400
+    );
+  }
+
+  const safeTarget = Math.max(15, Math.min(120, Number(targetDurationSec) || 35));
+  const safeItems = mediaItems.slice(0, 24);
+
+  const manifest = safeItems.map((item, idx) => {
+    const parts = [
+      `#${idx + 1}`,
+      `id="${item.id}"`,
+      `tipo="${item.type === 'photo' ? 'foto' : 'video'}"`,
+      `arquivo="${item.name}"`,
+    ];
+    if (item.durationSec) parts.push(`duracao_original=${item.durationSec}s`);
+    if (item.width && item.height) parts.push(`dim=${item.width}x${item.height}`);
+    if (item.createdTime) parts.push(`data="${item.createdTime}"`);
+    return parts.join(' | ');
+  });
+
+  const prompt = `Você é um diretor de vídeo e editor de Reels profissional da PASCOM (Pastoral da Comunicação da Paróquia Santa Cruz Londrina).
+Monte um roteiro emocionante e dinâmico para um vídeo resumo do evento "${albumName || 'Evento da Paróquia'}" no formato ${aspectRatio}, com duração total aproximada de ${safeTarget} segundos.
+
+DIRETRIZES DO ROTEIRO:
+1. Crie uma narrativa com ritmo profissional:
+   - Abertura impactante (fachada, igreja iluminada, procissão ou momento acolhedor)
+   - Desenvolvimento (liturgia, leituras, altar, coral, comunidade participando)
+   - Clímax / Encerramento marcante (consagração, bênção, aplausos ou sorriso marcante)
+2. Priorize os takes de VÍDEO disponíveis, e intercale FOTOS bonitas quando enriquecerem a história ou cobrirem momentos importantes sem take de vídeo.
+3. Evite takes repetidos da mesma cena seguida ou miniaturas claramente borradas/escuras/acidentais.
+4. Defina "clipDurationSec" entre 2.0 e 5.5 segundos por clipe (nunca maior que a duracao_original se for vídeo) de modo que a soma total fique próxima de ${safeTarget} segundos.
+5. Sugira um "suggestedTitle" curto e bonito em português (máx. 40 chars) e "suggestedSubtitle" (máx. 55 chars, ex: "Paróquia Santa Cruz • Londrina").
+6. Escreva "rationale" (máx. 180 chars) resumindo a ideia do roteiro e "reason" (máx. 75 chars) explicando o papel de cada clipe na história.
+7. Retorne entre 5 e 16 clipes únicos (sem repetir IDs), usando EXATAMENTE os IDs da lista abaixo.
+
+MÍDIAS DISPONÍVEIS (na ordem correspondente às miniaturas anexadas):
+${manifest.join('\n')}`;
+
+  const parts = [{ text: prompt }];
+  for (let i = 0; i < safeItems.length; i += 1) {
+    const item = safeItems[i];
+    const base64 = String(item.imageBase64 || '').replace(
+      /^data:image\/[a-zA-Z0-9.+-]+;base64,/,
+      ''
+    );
+    if (!base64) continue;
+    parts.push({
+      text: `Mídia #${i + 1} (${item.type === 'photo' ? 'FOTO' : 'VÍDEO'}, id="${item.id}", arquivo="${item.name}"):`,
+    });
+    parts.push({
+      inlineData: {
+        mimeType: 'image/jpeg',
+        data: base64,
+      },
+    });
+  }
+
+  const model = config.geminiModel || 'gemini-2.5-flash';
+  const url = `${GEMINI_API_BASE}/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.4,
+          responseMimeType: 'application/json',
+          responseSchema: STORYBOARD_SCHEMA,
+        },
+      }),
+    });
+  } catch (err) {
+    throw new CurationApiError(
+      `Falha de conexão com a API do Gemini: ${err?.message || 'erro de rede'}`,
+      502
+    );
+  }
+
+  if (!res.ok) {
+    let details = '';
+    try {
+      const errJson = await res.json();
+      details = errJson?.error?.message || '';
+    } catch {
+      // ignore
+    }
+    if (res.status === 429) {
+      throw new CurationApiError(
+        'Limite temporário de requisições do Gemini atingido. Aguarde alguns segundos e tente novamente.',
+        429
+      );
+    }
+    throw new CurationApiError(
+      details || `Erro ao consultar o Gemini (HTTP ${res.status}).`,
+      res.status === 400 || res.status === 403 ? res.status : 502
+    );
+  }
+
+  const data = await res.json();
+  const rawText =
+    data?.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text || '')
+      .join('') || '';
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const m = rawText.match(/\{[\s\S]*\}/);
+    if (!m) {
+      throw new CurationApiError(
+        'Resposta inesperada do Gemini ao gerar o roteiro.',
+        502
+      );
+    }
+    parsed = JSON.parse(m[0]);
+  }
+
+  const byId = new Map(safeItems.map((it) => [it.id, it]));
+  const used = new Set();
+  const clips = [];
+  for (const c of Array.isArray(parsed?.clips) ? parsed.clips : []) {
+    const id = String(c?.id || '').trim();
+    if (!id || !byId.has(id) || used.has(id)) continue;
+    used.add(id);
+    const meta = byId.get(id);
+    let dur = Number(c.clipDurationSec) || (meta.type === 'photo' ? 2.5 : 3.5);
+    dur = Math.max(1.5, Math.min(8, Math.round(dur * 10) / 10));
+    if (meta.type === 'video' && meta.durationSec > 0) {
+      dur = Math.min(dur, Math.max(1.5, Math.round(meta.durationSec * 10) / 10));
+    }
+    clips.push({
+      id,
+      clipDurationSec: dur,
+      reason: String(c.reason || '').trim().slice(0, 110),
+    });
+  }
+
+  return {
+    model,
+    suggestedTitle: String(parsed?.suggestedTitle || albumName || 'Evento da Paróquia')
+      .trim()
+      .slice(0, 60),
+    suggestedSubtitle: String(
+      parsed?.suggestedSubtitle || 'Paróquia Santa Cruz • Londrina'
+    )
+      .trim()
+      .slice(0, 80),
+    rationale: String(parsed?.rationale || '').trim().slice(0, 240),
+    clips,
+  };
+}

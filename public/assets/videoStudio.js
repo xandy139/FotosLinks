@@ -1,0 +1,1981 @@
+(() => {
+  const DIMENSIONS = {
+    '9:16': { 720: [720, 1280], 1080: [1080, 1920] },
+    '4:5': { 720: [720, 900], 1080: [864, 1080] },
+    '16:9': { 720: [1280, 720], 1080: [1920, 1080] },
+  };
+
+  let uidCounter = 1;
+
+  const state = {
+    albums: [],
+    selectedRootFolderId: '',
+    activeFolderId: '',
+    activeFolderName: '',
+    subfolders: [],
+    videos: [],
+    photos: [],
+    localMedia: [],
+    libraryTab: 'videos', // 'videos' | 'photos'
+
+    timeline: [], // [{ uid, id, type, name, thumbUrl, isLocal, localBlobUrl, naturalDuration, trimStart, trimEnd, muted, reason }]
+    mediaCache: new Map(), // id -> { blobUrl, imgEl, naturalDuration, width, height }
+
+    music: {
+      name: '',
+      buffer: null,
+      duration: 0,
+      offset: 0,
+      volume: 0.75,
+    },
+    origVolume: 0.35,
+
+    playing: false,
+    exporting: false,
+    busy: false,
+    cancelRequested: false,
+    activePlayUid: '',
+    dragSourceUid: '',
+
+    lastOutput: {
+      blob: null,
+      url: '',
+      filename: 'video-pascom.mp4',
+      mimeType: 'video/mp4',
+    },
+  };
+
+  let callbacks = {
+    showToast: () => {},
+    onSessionExpired: () => {},
+    onDriveChanged: () => {},
+  };
+
+  // DOM references
+  const card = document.getElementById('video-studio-card');
+  const googleStatus = document.getElementById('vs-google-status');
+  const googleEmail = document.getElementById('vs-google-email');
+  const googleConnectBtn = document.getElementById('vs-google-connect');
+
+  const albumSelect = document.getElementById('vs-album');
+  const subfolderWrap = document.getElementById('vs-subfolder-wrap');
+  const subfolderSelect = document.getElementById('vs-subfolder');
+  const aspectSelect = document.getElementById('vs-aspect');
+  const qualitySelect = document.getElementById('vs-quality');
+  const fitSelect = document.getElementById('vs-fit');
+  const transitionSelect = document.getElementById('vs-transition');
+
+  const targetDurSelect = document.getElementById('vs-target-duration');
+  const aiPlanBtn = document.getElementById('vs-ai-plan-btn');
+  const addAllVideosBtn = document.getElementById('vs-add-all-videos-btn');
+  const reloadBtn = document.getElementById('vs-reload-btn');
+  const localMediaInput = document.getElementById('vs-local-media-input');
+
+  const aiRationaleEl = document.getElementById('vs-ai-rationale');
+  const errorEl = document.getElementById('vs-error');
+  const progressBox = document.getElementById('vs-progress');
+  const progressTitle = document.getElementById('vs-progress-title');
+  const progressDetail = document.getElementById('vs-progress-detail');
+  const progressFill = document.getElementById('vs-progress-fill');
+  const cancelBtn = document.getElementById('vs-cancel-btn');
+
+  const mediaTabsWrap = document.querySelector('.vs-media-tabs');
+  const videosCountEl = document.getElementById('vs-videos-count');
+  const photosCountEl = document.getElementById('vs-photos-count');
+  const libraryEmpty = document.getElementById('vs-library-empty');
+  const libraryEmptyTitle = document.getElementById('vs-library-empty-title');
+  const libraryEmptySub = document.getElementById('vs-library-empty-sub');
+  const libraryGrid = document.getElementById('vs-library-grid');
+
+  const canvas = document.getElementById('vs-canvas');
+  const ctx = canvas.getContext('2d');
+  const prevCanvas = document.createElement('canvas');
+  const prevCtx = prevCanvas.getContext('2d');
+  const stageOverlay = document.getElementById('vs-stage-overlay');
+  const playBtn = document.getElementById('vs-play-btn');
+  const stopBtn = document.getElementById('vs-stop-btn');
+  const timecodeEl = document.getElementById('vs-timecode');
+
+  const musicInput = document.getElementById('vs-music-input');
+  const musicInfo = document.getElementById('vs-music-info');
+  const musicNameEl = document.getElementById('vs-music-name');
+  const musicRemoveBtn = document.getElementById('vs-music-remove');
+  const musicVolInput = document.getElementById('vs-music-vol');
+  const musicVolVal = document.getElementById('vs-music-vol-val');
+  const origVolInput = document.getElementById('vs-orig-vol');
+  const origVolVal = document.getElementById('vs-orig-vol-val');
+  const musicOffsetWrap = document.getElementById('vs-music-offset-wrap');
+  const musicOffsetInput = document.getElementById('vs-music-offset');
+  const musicOffsetVal = document.getElementById('vs-music-offset-val');
+
+  const showTitleInput = document.getElementById('vs-show-title');
+  const titleTextInput = document.getElementById('vs-title-text');
+  const subtitleTextInput = document.getElementById('vs-subtitle-text');
+  const showWatermarkInput = document.getElementById('vs-show-watermark');
+
+  const timelineSummary = document.getElementById('vs-timeline-summary');
+  const clearTimelineBtn = document.getElementById('vs-clear-timeline-btn');
+  const timelineEmpty = document.getElementById('vs-timeline-empty');
+  const timelineList = document.getElementById('vs-timeline-list');
+
+  const exportHeadline = document.getElementById('vs-export-headline');
+  const exportSub = document.getElementById('vs-export-sub');
+  const exportBtn = document.getElementById('vs-export-btn');
+
+  const outputCard = document.getElementById('vs-output-card');
+  const outputMeta = document.getElementById('vs-output-meta');
+  const downloadLink = document.getElementById('vs-download-link');
+  const uploadDriveBtn = document.getElementById('vs-upload-drive-btn');
+  const outputVideo = document.getElementById('vs-output-video');
+
+  // Reusable hidden playback video + Web Audio graph
+  const playVideoEl = document.createElement('video');
+  playVideoEl.crossOrigin = 'anonymous';
+  playVideoEl.playsInline = true;
+  playVideoEl.preload = 'auto';
+
+  let audioCtx = null;
+  let audioDest = null;
+  let videoSourceNode = null;
+  let videoGainNode = null;
+  let activeMusicSource = null;
+  let activeMusicGain = null;
+  let silentOsc = null;
+  let silentGain = null;
+  let activeRecorder = null;
+
+  function ensureAudioGraph() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      audioDest = audioCtx.createMediaStreamDestination();
+
+      videoSourceNode = audioCtx.createMediaElementSource(playVideoEl);
+      videoGainNode = audioCtx.createGain();
+      videoGainNode.gain.value = state.origVolume;
+      videoSourceNode.connect(videoGainNode);
+      videoGainNode.connect(audioCtx.destination);
+      videoGainNode.connect(audioDest);
+
+      // Keep audio stream alive with inaudible floor so MediaRecorder muxer never stalls
+      silentOsc = audioCtx.createOscillator();
+      silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0.00001;
+      silentOsc.connect(silentGain);
+      silentGain.connect(audioDest);
+      silentOsc.start();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function showError(msg) {
+    if (!msg) {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+      return;
+    }
+    errorEl.textContent = msg;
+    errorEl.classList.remove('hidden');
+  }
+
+  function showProgress(title, detail = '', pct = 0) {
+    progressBox.classList.remove('hidden');
+    progressTitle.textContent = title;
+    progressDetail.textContent = detail;
+    progressFill.style.width = `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+  }
+
+  function hideProgress() {
+    progressBox.classList.add('hidden');
+    progressFill.style.width = '0%';
+  }
+
+  function getGoogleToken() {
+    return window.PhotoCurator?.getGoogleToken?.() || '';
+  }
+
+  async function ensureGoogleConnected() {
+    if (getGoogleToken()) return true;
+    const ok = await window.PhotoCurator?.connectGoogleDrive?.();
+    renderAuthUi();
+    return Boolean(ok && getGoogleToken());
+  }
+
+  function renderAuthUi() {
+    const token = getGoogleToken();
+    const email = window.PhotoCurator?.getGoogleEmail?.() || '';
+    if (token) {
+      googleStatus.classList.remove('hidden');
+      googleEmail.textContent = email ? `Drive: ${email}` : 'Google Drive conectado';
+      googleConnectBtn.classList.add('hidden');
+    } else {
+      googleStatus.classList.add('hidden');
+      googleConnectBtn.classList.remove('hidden');
+    }
+  }
+
+  function formatSec(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const r = s - m * 60;
+    return `${String(m).padStart(2, '0')}:${r < 10 ? '0' : ''}${r.toFixed(1)}`;
+  }
+
+  function formatShortDur(ms) {
+    const s = Math.round((Number(ms) || 0) / 1000);
+    if (s <= 0) return '';
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, '0')}`;
+  }
+
+  function getClipDuration(clip) {
+    if (clip.type === 'photo') {
+      return Math.max(1, Math.min(12, Number(clip.trimEnd) || 2.5));
+    }
+    const start = Math.max(0, Number(clip.trimStart) || 0);
+    const end = Math.max(start + 0.5, Number(clip.trimEnd) || start + 3.5);
+    return Math.round((end - start) * 10) / 10;
+  }
+
+  function getTotalDuration() {
+    return (
+      Math.round(
+        state.timeline.reduce((sum, c) => sum + getClipDuration(c), 0) * 10
+      ) / 10
+    );
+  }
+
+  function updateCanvasDimensions() {
+    const aspect = aspectSelect.value || '9:16';
+    const quality = Number(qualitySelect.value) === 1080 ? 1080 : 720;
+    const [w, h] = DIMENSIONS[aspect]?.[quality] || [720, 1280];
+    canvas.width = w;
+    canvas.height = h;
+    prevCanvas.width = w;
+    prevCanvas.height = h;
+
+    canvas.classList.remove('ratio-9-16', 'ratio-4-5', 'ratio-16-9');
+    canvas.classList.add(`ratio-${aspect.replace(':', '-')}`);
+    if (!state.playing && !state.exporting) {
+      renderStillPreview();
+    }
+  }
+
+  async function vsApi(path, options = {}) {
+    const token = getGoogleToken();
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    };
+    if (token) headers['X-Google-Token'] = token;
+
+    const res = await fetch(path, {
+      credentials: 'same-origin',
+      ...options,
+      headers,
+    });
+    let data = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+
+    if (res.status === 401) {
+      if (data.code === 'GOOGLE_AUTH_EXPIRED') {
+        renderAuthUi();
+        throw new Error(
+          data.error ||
+            'Conexão do Google Drive expirada. Clique em "Conectar Google Drive" novamente.'
+        );
+      }
+      callbacks.onSessionExpired();
+      throw new Error(data.error || 'Sessão expirada.');
+    }
+    if (!res.ok) {
+      throw new Error(data.error || 'Erro ao processar a solicitação.');
+    }
+    return data;
+  }
+
+  function setBusy(isBusy) {
+    state.busy = isBusy;
+    albumSelect.disabled = isBusy || state.exporting;
+    subfolderSelect.disabled = isBusy || state.exporting;
+    aiPlanBtn.disabled = isBusy || state.exporting || (state.videos.length === 0 && state.photos.length === 0);
+    addAllVideosBtn.disabled = isBusy || state.exporting || state.videos.length === 0;
+    reloadBtn.disabled = isBusy || state.exporting;
+    updateTransportAndExport();
+  }
+
+  /* ==================== MEDIA LOADING (DIRECT DRIVE CORS) ==================== */
+  function loadImageEl(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Falha ao carregar imagem.'));
+      img.src = url;
+    });
+  }
+
+  function probeVideoMetadata(blobUrl) {
+    return new Promise((resolve, reject) => {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.muted = true;
+      v.onloadedmetadata = () => {
+        const res = {
+          duration: Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 4,
+          width: v.videoWidth || 0,
+          height: v.videoHeight || 0,
+        };
+        v.src = '';
+        resolve(res);
+      };
+      v.onerror = () => reject(new Error('Formato de vídeo não suportado pelo navegador.'));
+      v.src = blobUrl;
+    });
+  }
+
+  async function ensureClipLoaded(clip) {
+    const cached = state.mediaCache.get(clip.id);
+    if (cached) {
+      if (clip.type === 'video' && cached.naturalDuration > 0 && !clip.naturalDuration) {
+        clip.naturalDuration = cached.naturalDuration;
+        if (clip.trimEnd > cached.naturalDuration) {
+          clip.trimEnd = Math.round(cached.naturalDuration * 10) / 10;
+        }
+      }
+      return cached;
+    }
+
+    if (clip.type === 'photo') {
+      if (clip.isLocal && clip.localBlobUrl) {
+        const imgEl = await loadImageEl(clip.localBlobUrl);
+        const entry = {
+          blobUrl: clip.localBlobUrl,
+          imgEl,
+          width: imgEl.naturalWidth,
+          height: imgEl.naturalHeight,
+        };
+        state.mediaCache.set(clip.id, entry);
+        return entry;
+      }
+
+      const token = getGoogleToken();
+      const headers = {};
+      if (token) headers['X-Google-Token'] = token;
+      const res = await fetch(
+        `/api/curation/thumb/${encodeURIComponent(clip.id)}?sz=1400`,
+        { credentials: 'same-origin', headers }
+      );
+      if (!res.ok) throw new Error(`Não foi possível carregar a foto "${clip.name}".`);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const imgEl = await loadImageEl(blobUrl);
+      const entry = {
+        blobUrl,
+        imgEl,
+        width: imgEl.naturalWidth,
+        height: imgEl.naturalHeight,
+      };
+      state.mediaCache.set(clip.id, entry);
+      return entry;
+    }
+
+    // Video clip
+    if (clip.isLocal && clip.localBlobUrl) {
+      const meta = await probeVideoMetadata(clip.localBlobUrl);
+      clip.naturalDuration = Math.round(meta.duration * 10) / 10;
+      if (!clip.trimEnd || clip.trimEnd > clip.naturalDuration) {
+        clip.trimEnd = Math.min(clip.naturalDuration, 4.0);
+      }
+      const entry = {
+        blobUrl: clip.localBlobUrl,
+        naturalDuration: clip.naturalDuration,
+        width: meta.width,
+        height: meta.height,
+      };
+      state.mediaCache.set(clip.id, entry);
+      return entry;
+    }
+
+    // Download directly from Google Drive API via browser OAuth CORS (bypasses Vercel 4.5MB limit!)
+    const ok = await ensureGoogleConnected();
+    if (!ok) {
+      throw new Error(
+        'Conecte sua conta do Google Drive para baixar e montar os takes de vídeo.'
+      );
+    }
+
+    const token = getGoogleToken();
+    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+      clip.id
+    )}?alt=media&supportsAllDrives=true`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (res.status === 401) {
+      throw new Error(
+        'Conexão com o Google Drive expirou. Clique em "Conectar Google Drive" novamente.'
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`Erro ao baixar o take "${clip.name}" do Google Drive (HTTP ${res.status}).`);
+    }
+
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const meta = await probeVideoMetadata(blobUrl);
+    clip.naturalDuration = Math.round(meta.duration * 10) / 10;
+    if (!clip.trimEnd || clip.trimEnd > clip.naturalDuration) {
+      clip.trimEnd = Math.min(clip.naturalDuration, Math.max(1.5, clip.trimEnd || 4.0));
+    }
+
+    const entry = {
+      blobUrl,
+      naturalDuration: clip.naturalDuration,
+      width: meta.width,
+      height: meta.height,
+    };
+    state.mediaCache.set(clip.id, entry);
+    return entry;
+  }
+
+  async function ensureAllTimelineLoaded() {
+    const need = state.timeline.filter((c) => !state.mediaCache.has(c.id));
+    if (need.length === 0) return true;
+
+    const hasDriveVideos = need.some((c) => c.type === 'video' && !c.isLocal);
+    if (hasDriveVideos) {
+      const ok = await ensureGoogleConnected();
+      if (!ok) return false;
+    }
+
+    for (let i = 0; i < need.length; i += 1) {
+      if (state.cancelRequested) return false;
+      const clip = need[i];
+      showProgress(
+        'Baixando takes e fotos do Google Drive...',
+        `${i + 1} de ${need.length}: ${clip.name}`,
+        ((i + 0.2) / need.length) * 100
+      );
+      await ensureClipLoaded(clip);
+    }
+    renderTimeline();
+    return true;
+  }
+
+  /* ==================== CANVAS DRAWING ENGINE ==================== */
+  function drawMediaFrame(source, sw, sh, { fitMode, scale = 1, panX = 0, panY = 0, alpha = 1 } = {}) {
+    if (!source || !sw || !sh) return;
+    const cw = canvas.width;
+    const ch = canvas.height;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+
+    if (fitMode === 'blur') {
+      // Background blurred cover
+      const bgScale = Math.max(cw / sw, ch / sh) * 1.12;
+      const bw = sw * bgScale;
+      const bh = sh * bgScale;
+      ctx.save();
+      ctx.filter = 'blur(26px) brightness(0.45)';
+      ctx.drawImage(source, (cw - bw) / 2, (ch - bh) / 2, bw, bh);
+      ctx.restore();
+
+      // Foreground contain with optional gentle Ken Burns scale
+      const fgScale = Math.min(cw / sw, ch / sh) * scale;
+      const fw = sw * fgScale;
+      const fh = sh * fgScale;
+      const dx = (cw - fw) / 2 + panX;
+      const dy = (ch - fh) / 2 + panY;
+      ctx.drawImage(source, dx, dy, fw, fh);
+    } else {
+      // Cover crop (fills entire Reels / 4:5 / 16:9 frame cleanly)
+      const baseScale = Math.max(cw / sw, ch / sh) * scale;
+      const dw = sw * baseScale;
+      const dh = sh * baseScale;
+      const dx = (cw - dw) / 2 + panX;
+      const dy = (ch - dh) / 2 + panY;
+      ctx.drawImage(source, dx, dy, dw, dh);
+    }
+
+    ctx.restore();
+  }
+
+  function drawOverlays(globalTimeSec) {
+    const cw = canvas.width;
+    const ch = canvas.height;
+    const unit = Math.min(cw, ch);
+
+    // 1. Opening Event Title (first 3.2 seconds)
+    if (showTitleInput.checked && globalTimeSec <= 3.35) {
+      const title = (titleTextInput.value || state.activeFolderName || '').trim();
+      const subtitle = (subtitleTextInput.value || '').trim();
+      if (title) {
+        let alpha = 1;
+        if (globalTimeSec < 0.55) alpha = globalTimeSec / 0.55;
+        else if (globalTimeSec > 2.65) alpha = Math.max(0, (3.35 - globalTimeSec) / 0.7);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle cinematic gradient scrim
+        const grad = ctx.createLinearGradient(0, ch * 0.52, 0, ch * 0.92);
+        grad.addColorStop(0, 'rgba(9, 13, 22, 0)');
+        grad.addColorStop(0.55, 'rgba(9, 13, 22, 0.58)');
+        grad.addColorStop(1, 'rgba(9, 13, 22, 0.78)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, ch * 0.52, cw, ch * 0.48);
+
+        const yBase = ch * 0.76;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        // Accent bar
+        ctx.fillStyle = '#f59e0b';
+        const barW = Math.round(unit * 0.11);
+        ctx.fillRect((cw - barW) / 2, yBase - unit * 0.085, barW, Math.max(3, Math.round(unit * 0.005)));
+
+        // Main title (auto-wrap if long)
+        const titleFontSize = Math.round(unit * 0.068);
+        ctx.font = `700 ${titleFontSize}px Georgia, "Times New Roman", serif`;
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = 12;
+
+        const maxTextW = cw * 0.84;
+        const words = title.split(/\s+/);
+        const lines = [];
+        let line = '';
+        for (const w of words) {
+          const test = line ? `${line} ${w}` : w;
+          if (ctx.measureText(test).width > maxTextW && line) {
+            lines.push(line);
+            line = w;
+          } else {
+            line = test;
+          }
+        }
+        if (line) lines.push(line);
+
+        const lineHeight = titleFontSize * 1.18;
+        lines.slice(0, 2).forEach((ln, idx) => {
+          ctx.fillText(ln, cw / 2, yBase + idx * lineHeight);
+        });
+
+        if (subtitle) {
+          const subSize = Math.round(unit * 0.031);
+          ctx.font = `600 ${subSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+          ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+          ctx.fillText(
+            subtitle.toUpperCase(),
+            cw / 2,
+            yBase + lines.slice(0, 2).length * lineHeight + unit * 0.025
+          );
+        }
+
+        ctx.restore();
+      }
+    }
+
+    // 2. Discreet Paróquia / PASCOM Watermark (inside safe zone)
+    if (showWatermarkInput.checked) {
+      ctx.save();
+      const fontSize = Math.max(14, Math.round(unit * 0.022));
+      ctx.font = `700 ${fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+      const text = 'PASCOM • PARÓQUIA SANTA CRUZ';
+      const padX = Math.round(fontSize * 0.9);
+      const padY = Math.round(fontSize * 0.45);
+      const textW = ctx.measureText(text).width;
+      const boxW = textW + padX * 2;
+      const boxH = fontSize + padY * 2;
+      const x = (cw - boxW) / 2;
+      const y = Math.round(ch * 0.055);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.46)';
+      ctx.beginPath();
+      const r = boxH / 2;
+      ctx.roundRect(x, y, boxW, boxH, r);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, cw / 2, y + boxH / 2 + 0.5);
+      ctx.restore();
+    }
+  }
+
+  function renderStillPreview() {
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (state.timeline.length === 0) {
+      stageOverlay.classList.remove('hidden');
+      timecodeEl.textContent = '00:00.0 / 00:00.0';
+      return;
+    }
+
+    stageOverlay.classList.add('hidden');
+    const first = state.timeline[0];
+    const cached = state.mediaCache.get(first.id);
+    if (cached?.imgEl) {
+      drawMediaFrame(cached.imgEl, cached.width, cached.height, {
+        fitMode: fitSelect.value,
+      });
+    } else if (first.thumbUrl) {
+      const thumbImg = new Image();
+      thumbImg.onload = () => {
+        if (!state.playing && !state.exporting && state.timeline[0]?.id === first.id) {
+          ctx.fillStyle = '#090d16';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          drawMediaFrame(thumbImg, thumbImg.naturalWidth, thumbImg.naturalHeight, {
+            fitMode: fitSelect.value,
+          });
+          drawOverlays(0.8);
+        }
+      };
+      thumbImg.src = first.thumbUrl;
+    }
+    drawOverlays(0.8);
+    timecodeEl.textContent = `00:00.0 / ${formatSec(getTotalDuration())}`;
+  }
+
+  /* ==================== PLAYBACK & REAL-TIME EXPORT ==================== */
+  function stopMusicPlayback() {
+    if (activeMusicSource) {
+      try {
+        activeMusicSource.stop();
+        activeMusicSource.disconnect();
+      } catch {
+        // ignore
+      }
+      activeMusicSource = null;
+    }
+    if (activeMusicGain) {
+      try {
+        activeMusicGain.disconnect();
+      } catch {
+        // ignore
+      }
+      activeMusicGain = null;
+    }
+  }
+
+  function startMusicPlayback(totalDurationSec) {
+    stopMusicPlayback();
+    if (!state.music.buffer || state.music.volume <= 0) return;
+
+    const ac = ensureAudioGraph();
+    const src = ac.createBufferSource();
+    src.buffer = state.music.buffer;
+    src.loop = true;
+
+    const gain = ac.createGain();
+    const now = ac.currentTime;
+    const targetVol = state.music.volume;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(targetVol, now + Math.min(0.8, totalDurationSec * 0.2));
+    if (totalDurationSec > 2.2) {
+      gain.gain.setValueAtTime(targetVol, now + totalDurationSec - 1.6);
+      gain.gain.linearRampToValueAtTime(0.0001, now + totalDurationSec);
+    }
+
+    src.connect(gain);
+    gain.connect(ac.destination);
+    gain.connect(audioDest);
+
+    const startOffset =
+      state.music.duration > 0
+        ? Math.min(state.music.offset, Math.max(0, state.music.duration - 1))
+        : 0;
+    src.start(now, startOffset);
+    activeMusicSource = src;
+    activeMusicGain = gain;
+  }
+
+  function seekVideoTo(videoEl, timeSec) {
+    return new Promise((resolve) => {
+      const target = Math.max(0, Number(timeSec) || 0);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        videoEl.removeEventListener('seeked', finish);
+        resolve();
+      };
+      videoEl.addEventListener('seeked', finish);
+      setTimeout(finish, 1200);
+      try {
+        videoEl.currentTime = target;
+      } catch {
+        finish();
+      }
+    });
+  }
+
+  function loadVideoIntoPlayer(blobUrl, startSec) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        playVideoEl.removeEventListener('loadeddata', onReady);
+        playVideoEl.removeEventListener('error', onErr);
+      };
+      const onReady = async () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (startSec > 0.05) {
+          await seekVideoTo(playVideoEl, startSec);
+        }
+        resolve();
+      };
+      const onErr = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Falha ao preparar take de vídeo no player.'));
+      };
+      playVideoEl.addEventListener('loadeddata', onReady);
+      playVideoEl.addEventListener('error', onErr);
+      if (playVideoEl.src === blobUrl && playVideoEl.readyState >= 2) {
+        onReady();
+      } else {
+        playVideoEl.src = blobUrl;
+        playVideoEl.load();
+      }
+    });
+  }
+
+  function stopPlayback() {
+    state.cancelRequested = true;
+    state.playing = false;
+    state.activePlayUid = '';
+    try {
+      playVideoEl.pause();
+    } catch {
+      // ignore
+    }
+    stopMusicPlayback();
+    if (activeRecorder && activeRecorder.state === 'recording') {
+      try {
+        activeRecorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    updateTransportAndExport();
+    highlightActiveClipRow();
+  }
+
+  function pickBestRecorderMimeType() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const candidates = [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm',
+    ];
+    for (const mime of candidates) {
+      if (MediaRecorder.isTypeSupported(mime)) return mime;
+    }
+    return '';
+  }
+
+  async function runTimelinePlayback({ record = false, startIndex = 0 } = {}) {
+    if (state.timeline.length === 0) return;
+    showError('');
+    state.cancelRequested = false;
+
+    const clipsToRun = state.timeline.slice(startIndex);
+    const totalDur = clipsToRun.reduce((sum, c) => sum + getClipDuration(c), 0);
+    if (totalDur <= 0) return;
+
+    updateCanvasDimensions();
+    ensureAudioGraph();
+
+    setBusy(true);
+    try {
+      const loaded = await ensureAllTimelineLoaded();
+      if (!loaded || state.cancelRequested) {
+        hideProgress();
+        setBusy(false);
+        return;
+      }
+    } catch (err) {
+      hideProgress();
+      showError(err.message);
+      setBusy(false);
+      return;
+    }
+
+    state.playing = true;
+    state.exporting = record;
+    stageOverlay.classList.add('hidden');
+    updateTransportAndExport();
+
+    let recordedChunks = [];
+    let recorderStoppedPromise = null;
+    let chosenMime = '';
+
+    if (record) {
+      chosenMime = pickBestRecorderMimeType();
+      const videoStream = canvas.captureStream(30);
+      const combined = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioDest.stream.getAudioTracks(),
+      ]);
+
+      const bitrate = Number(qualitySelect.value) === 1080 ? 8_500_000 : 5_500_000;
+      const recOptions = chosenMime
+        ? { mimeType: chosenMime, videoBitsPerSecond: bitrate, audioBitsPerSecond: 128_000 }
+        : { videoBitsPerSecond: bitrate };
+
+      activeRecorder = new MediaRecorder(combined, recOptions);
+      recordedChunks = [];
+      activeRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+      };
+      recorderStoppedPromise = new Promise((resolve) => {
+        activeRecorder.onstop = () => resolve();
+      });
+      activeRecorder.start(250);
+      showProgress('Renderizando vídeo final...', `0,0s de ${totalDur.toFixed(1)}s`, 2);
+    } else {
+      hideProgress();
+    }
+
+    startMusicPlayback(totalDur);
+
+    const transitionMode = transitionSelect.value || 'fade';
+    const transDur = transitionMode === 'cut' ? 0 : 0.42;
+    const fitMode = fitSelect.value || 'cover';
+    let globalElapsed = 0;
+    let hasPrevSnapshot = false;
+
+    try {
+      for (let i = 0; i < clipsToRun.length; i += 1) {
+        if (state.cancelRequested) break;
+
+        const clip = clipsToRun[i];
+        const clipDur = getClipDuration(clip);
+        const cached = state.mediaCache.get(clip.id);
+        if (!cached) continue;
+
+        state.activePlayUid = clip.uid;
+        highlightActiveClipRow();
+
+        if (clip.type === 'video') {
+          const startSec = Math.max(0, Number(clip.trimStart) || 0);
+          await loadVideoIntoPlayer(cached.blobUrl, startSec);
+          if (videoGainNode) {
+            videoGainNode.gain.value = clip.muted ? 0 : state.origVolume;
+          }
+          playVideoEl.muted = false;
+          try {
+            await playVideoEl.play();
+          } catch {
+            // fallback if autoplay policy complains
+          }
+        } else {
+          try {
+            playVideoEl.pause();
+          } catch {
+            // ignore
+          }
+        }
+
+        // Ken Burns motion direction alternates per photo clip
+        const kbZoomIn = i % 2 === 0;
+        const kbPanDir = i % 3 === 0 ? 1 : i % 3 === 1 ? -1 : 0;
+
+        const clipStartPerf = performance.now();
+        await new Promise((resolve) => {
+          function frame(now) {
+            if (state.cancelRequested) {
+              resolve();
+              return;
+            }
+            const localSec = (now - clipStartPerf) / 1000;
+            const tGlobal = globalElapsed + Math.min(localSec, clipDur);
+            const progress = Math.min(1, localSec / Math.max(0.01, clipDur));
+
+            // Clear canvas
+            ctx.fillStyle = '#090d16';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Compute transition alpha
+            let curAlpha = 1;
+            let showPrevFade = false;
+            if (transDur > 0 && localSec < transDur && i > 0) {
+              const p = localSec / transDur;
+              if (transitionMode === 'fade' && hasPrevSnapshot) {
+                showPrevFade = true;
+                curAlpha = p;
+              } else if (transitionMode === 'black') {
+                curAlpha = p;
+              }
+            }
+            if (
+              transitionMode === 'black' &&
+              transDur > 0 &&
+              clipDur - localSec < transDur * 0.7
+            ) {
+              curAlpha = Math.min(
+                curAlpha,
+                Math.max(0, (clipDur - localSec) / (transDur * 0.7))
+              );
+            }
+
+            if (showPrevFade) {
+              ctx.drawImage(prevCanvas, 0, 0, canvas.width, canvas.height);
+            }
+
+            if (clip.type === 'video') {
+              drawMediaFrame(
+                playVideoEl,
+                playVideoEl.videoWidth || cached.width || canvas.width,
+                playVideoEl.videoHeight || cached.height || canvas.height,
+                { fitMode, alpha: curAlpha }
+              );
+            } else {
+              const scale = kbZoomIn
+                ? 1.0 + 0.08 * progress
+                : 1.08 - 0.08 * progress;
+              const panX = kbPanDir * canvas.width * 0.02 * (progress - 0.5);
+              drawMediaFrame(cached.imgEl, cached.width, cached.height, {
+                fitMode,
+                scale,
+                panX,
+                alpha: curAlpha,
+              });
+            }
+
+            drawOverlays(tGlobal);
+
+            timecodeEl.textContent = `${formatSec(tGlobal)} / ${formatSec(totalDur)}`;
+            if (record) {
+              showProgress(
+                'Renderizando vídeo final...',
+                `${tGlobal.toFixed(1)}s de ${totalDur.toFixed(1)}s • Take ${i + 1}/${clipsToRun.length}`,
+                (tGlobal / Math.max(0.1, totalDur)) * 100
+              );
+            }
+
+            if (localSec >= clipDur || (clip.type === 'video' && playVideoEl.ended)) {
+              // Capture final frame for crossfade into next clip
+              prevCtx.drawImage(canvas, 0, 0, prevCanvas.width, prevCanvas.height);
+              hasPrevSnapshot = true;
+              resolve();
+              return;
+            }
+
+            requestAnimationFrame(frame);
+          }
+
+          requestAnimationFrame(frame);
+        });
+
+        globalElapsed += clipDur;
+      }
+    } finally {
+      try {
+        playVideoEl.pause();
+      } catch {
+        // ignore
+      }
+      stopMusicPlayback();
+    }
+
+    if (record && activeRecorder) {
+      if (activeRecorder.state === 'recording') {
+        activeRecorder.stop();
+      }
+      await recorderStoppedPromise;
+      activeRecorder = null;
+
+      if (!state.cancelRequested && recordedChunks.length > 0) {
+        const mimeType = chosenMime || recordedChunks[0].type || 'video/webm';
+        const isMp4 = mimeType.includes('mp4');
+        const ext = isMp4 ? 'mp4' : 'webm';
+        const slug = String(state.activeFolderName || 'evento-pascom')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+        const filename = `${slug || 'pascom'}-${aspectSelect.value.replace(':', 'x')}.${ext}`;
+
+        if (state.lastOutput.url) URL.revokeObjectURL(state.lastOutput.url);
+        const blob = new Blob(recordedChunks, { type: mimeType });
+        const url = URL.createObjectURL(blob);
+
+        state.lastOutput = { blob, url, filename, mimeType };
+        outputVideo.src = url;
+        downloadLink.href = url;
+        downloadLink.download = filename;
+        downloadLink.textContent = `Baixar vídeo (.${ext})`;
+        const mb = (blob.size / (1024 * 1024)).toFixed(1);
+        outputMeta.textContent = `${filename} • ${mb} MB • ${totalDur.toFixed(1)}s • ${canvas.width}×${canvas.height}`;
+        outputCard.classList.remove('hidden');
+        outputCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        callbacks.showToast('Vídeo renderizado com sucesso! Pronto para baixar ou salvar no Drive.');
+      } else if (state.cancelRequested) {
+        callbacks.showToast('Renderização cancelada.');
+      }
+    }
+
+    state.playing = false;
+    state.exporting = false;
+    state.activePlayUid = '';
+    hideProgress();
+    highlightActiveClipRow();
+    setBusy(false);
+  }
+
+  /* ==================== DIRECT RESUMABLE UPLOAD TO GOOGLE DRIVE ==================== */
+  async function uploadFinishedVideoToDrive() {
+    if (!state.lastOutput.blob || !state.activeFolderId) return;
+    showError('');
+
+    const ok = await ensureGoogleConnected();
+    if (!ok) return;
+
+    const token = getGoogleToken();
+    const { blob, filename, mimeType } = state.lastOutput;
+    const cleanMime = mimeType.split(';')[0] || 'video/mp4';
+
+    uploadDriveBtn.disabled = true;
+    showProgress(`Enviando "${filename}" para o Google Drive...`, 'Iniciando upload...', 5);
+
+    try {
+      // Step 1: Initiate resumable upload session
+      const initRes = await fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json; charset=utf-8',
+            'X-Upload-Content-Type': cleanMime,
+            'X-Upload-Content-Length': String(blob.size),
+          },
+          body: JSON.stringify({
+            name: filename,
+            parents: [state.activeFolderId],
+            mimeType: cleanMime,
+          }),
+        }
+      );
+
+      if (!initRes.ok) {
+        throw new Error(
+          initRes.status === 401
+            ? 'Conexão do Google Drive expirou. Clique em "Conectar Google Drive" novamente.'
+            : `Não foi possível iniciar o upload para o Google Drive (HTTP ${initRes.status}).`
+        );
+      }
+
+      const uploadUrl = initRes.headers.get('location');
+      if (!uploadUrl) {
+        throw new Error('URL de upload não retornada pelo Google Drive.');
+      }
+
+      // Step 2: Upload binary with XHR progress tracking
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', uploadUrl, true);
+        xhr.setRequestHeader('Content-Type', cleanMime);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            const pct = (ev.loaded / ev.total) * 100;
+            const sentMb = (ev.loaded / (1024 * 1024)).toFixed(1);
+            const totalMb = (ev.total / (1024 * 1024)).toFixed(1);
+            showProgress(
+              `Enviando "${filename}" para o Google Drive...`,
+              `${sentMb} MB de ${totalMb} MB (${Math.round(pct)}%)`,
+              pct
+            );
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            reject(new Error(`Falha ao enviar vídeo (HTTP ${xhr.status}).`));
+          }
+        };
+        xhr.onerror = () => reject(new Error('Erro de rede ao enviar vídeo para o Drive.'));
+        xhr.send(blob);
+      });
+
+      callbacks.showToast(`Vídeo "${filename}" salvo na pasta "${state.activeFolderName}" no Google Drive!`);
+      callbacks.onDriveChanged();
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      hideProgress();
+      uploadDriveBtn.disabled = false;
+    }
+  }
+
+  /* ==================== GEMINI AI STORYBOARD ==================== */
+  const thumbCanvas = document.createElement('canvas');
+  const thumbCtx = thumbCanvas.getContext('2d');
+
+  async function fetchCompressedThumbBase64(fileId) {
+    const token = getGoogleToken();
+    const headers = {};
+    if (token) headers['X-Google-Token'] = token;
+    const res = await fetch(
+      `/api/curation/thumb/${encodeURIComponent(fileId)}?sz=320`,
+      { credentials: 'same-origin', headers }
+    );
+    if (!res.ok) return '';
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await loadImageEl(url);
+      const scale = Math.min(1, 300 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(32, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(32, Math.round((img.naturalHeight || 1) * scale));
+      thumbCanvas.width = w;
+      thumbCanvas.height = h;
+      thumbCtx.drawImage(img, 0, 0, w, h);
+      return thumbCanvas.toDataURL('image/jpeg', 0.65);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function generateAiStoryboard() {
+    showError('');
+    if (!window.PhotoCurator?.hasGeminiApiKey?.()) {
+      showError(
+        'Para usar o roteiro automático com Gemini IA, verifique se GEMINI_API_KEY está ativa na Vercel.'
+      );
+      return;
+    }
+
+    // Pick all videos (up to 16) + evenly spaced sample of photos (up to 8) = max 24 items
+    const videoCandidates = state.videos.slice(0, 16);
+    const maxPhotos = Math.max(4, 24 - videoCandidates.length);
+    const photoCandidates = [];
+    if (state.photos.length > 0 && maxPhotos > 0) {
+      const step = Math.max(1, Math.floor(state.photos.length / maxPhotos));
+      for (let i = 0; i < state.photos.length && photoCandidates.length < maxPhotos; i += step) {
+        photoCandidates.push(state.photos[i]);
+      }
+    }
+
+    const candidates = [...videoCandidates, ...photoCandidates];
+    if (candidates.length === 0) {
+      showError('Não há takes de vídeo nem fotos nesta pasta para gerar um roteiro.');
+      return;
+    }
+
+    state.cancelRequested = false;
+    setBusy(true);
+    showProgress(
+      'Preparando miniaturas para o Gemini IA...',
+      `0 de ${candidates.length} mídias`,
+      5
+    );
+
+    try {
+      const mediaItems = [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (state.cancelRequested) return;
+        const item = candidates[i];
+        const b64 = await fetchCompressedThumbBase64(item.id).catch(() => '');
+        if (b64) {
+          mediaItems.push({
+            id: item.id,
+            type: item.type,
+            name: item.name,
+            durationSec: item.durationMs ? Math.round((item.durationMs / 1000) * 10) / 10 : 0,
+            width: item.width || 0,
+            height: item.height || 0,
+            createdTime: item.createdTime || '',
+            imageBase64: b64,
+          });
+        }
+        showProgress(
+          'Preparando miniaturas para o Gemini IA...',
+          `${i + 1} de ${candidates.length} mídias`,
+          ((i + 1) / candidates.length) * 60
+        );
+      }
+
+      if (mediaItems.length === 0) {
+        throw new Error('Não foi possível ler as miniaturas deste evento.');
+      }
+
+      showProgress(
+        'Gemini IA montando o melhor roteiro e ordem dos takes...',
+        'Avaliando abertura, ritmo, liturgia e encerramento...',
+        80
+      );
+
+      const plan = await vsApi('/api/video/ai-storyboard', {
+        method: 'POST',
+        body: JSON.stringify({
+          albumName: state.activeFolderName,
+          targetDurationSec: Number(targetDurSelect.value) || 35,
+          aspectRatio: aspectSelect.value || '9:16',
+          mediaItems,
+        }),
+      });
+
+      const byId = new Map(candidates.map((c) => [c.id, c]));
+      const nextTimeline = [];
+      for (const planned of plan.clips || []) {
+        const src = byId.get(planned.id);
+        if (!src) continue;
+        const natDur = src.durationMs ? Math.round((src.durationMs / 1000) * 10) / 10 : 0;
+        const clipDur = Math.max(1.5, Math.min(8, Number(planned.clipDurationSec) || 3.2));
+        nextTimeline.push({
+          uid: `clip-${uidCounter++}`,
+          id: src.id,
+          type: src.type,
+          name: src.name,
+          thumbUrl: src.thumbUrl,
+          isLocal: false,
+          localBlobUrl: '',
+          naturalDuration: natDur,
+          trimStart: 0,
+          trimEnd:
+            src.type === 'photo'
+              ? clipDur
+              : natDur > 0
+                ? Math.min(natDur, clipDur)
+                : clipDur,
+          muted: Boolean(state.music.buffer),
+          reason: planned.reason || '',
+        });
+      }
+
+      if (nextTimeline.length === 0) {
+        throw new Error('O Gemini não conseguiu selecionar clipes válidos.');
+      }
+
+      state.timeline = nextTimeline;
+      if (plan.suggestedTitle) titleTextInput.value = plan.suggestedTitle;
+      if (plan.suggestedSubtitle) subtitleTextInput.value = plan.suggestedSubtitle;
+
+      if (plan.rationale) {
+        aiRationaleEl.textContent = `Roteiro Gemini IA: ${plan.rationale}`;
+        aiRationaleEl.classList.remove('hidden');
+      }
+
+      renderAll();
+      renderStillPreview();
+      callbacks.showToast(`Roteiro criado com ${nextTimeline.length} clipes (~${getTotalDuration()}s)!`);
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      hideProgress();
+      setBusy(false);
+    }
+  }
+
+  /* ==================== TIMELINE MUTATIONS ==================== */
+  function addMediaToTimeline(item) {
+    const natDur = item.durationMs
+      ? Math.round((item.durationMs / 1000) * 10) / 10
+      : item.naturalDuration || 0;
+    const defaultDur =
+      item.type === 'photo'
+        ? 2.5
+        : natDur > 0
+          ? Math.min(natDur, 4.0)
+          : 4.0;
+
+    state.timeline.push({
+      uid: `clip-${uidCounter++}`,
+      id: item.id,
+      type: item.type,
+      name: item.name,
+      thumbUrl: item.thumbUrl,
+      isLocal: Boolean(item.isLocal),
+      localBlobUrl: item.localBlobUrl || '',
+      naturalDuration: natDur,
+      trimStart: 0,
+      trimEnd: defaultDur,
+      muted: Boolean(state.music.buffer),
+      reason: '',
+    });
+
+    renderAll();
+    if (state.timeline.length === 1) renderStillPreview();
+  }
+
+  /* ==================== RENDERING ==================== */
+  function highlightActiveClipRow() {
+    for (const row of timelineList.querySelectorAll('.vs-clip-row')) {
+      row.classList.toggle('is-active-play', row.dataset.uid === state.activePlayUid);
+    }
+  }
+
+  function updateTransportAndExport() {
+    const hasClips = state.timeline.length > 0;
+    const total = getTotalDuration();
+
+    playBtn.disabled = state.busy || state.exporting || !hasClips;
+    playBtn.textContent = state.playing && !state.exporting ? '▶ Reproduzindo...' : '▶ Pré-visualizar';
+    stopBtn.disabled = !(state.playing || state.exporting);
+    clearTimelineBtn.disabled = state.busy || state.exporting || !hasClips;
+    exportBtn.disabled = state.busy || state.exporting || !hasClips;
+
+    timelineSummary.textContent = `${state.timeline.length} ${state.timeline.length === 1 ? 'clipe' : 'clipes'} • ${total.toFixed(1).replace('.', ',')}s`;
+
+    if (hasClips) {
+      exportHeadline.textContent = `Pronto para exportar: ${state.timeline.length} clipe(s) • ${total.toFixed(1).replace('.', ',')}s (${aspectSelect.value})`;
+      exportSub.textContent = state.music.buffer
+        ? `Com música "${state.music.name}" • Renderizado direto no navegador.`
+        : 'Dica: você pode adicionar um MP3 de música de fundo no painel à direita antes de exportar.';
+    } else {
+      exportHeadline.textContent = 'Adicione takes à linha do tempo para exportar o vídeo';
+      exportSub.textContent =
+        'A renderização acontece no seu navegador sem custo de servidor e gera vídeo pronto para Instagram e WhatsApp.';
+    }
+  }
+
+  function renderLibrary() {
+    const allVideos = [
+      ...state.localMedia.filter((m) => m.type === 'video'),
+      ...state.videos,
+    ];
+    const allPhotos = [
+      ...state.localMedia.filter((m) => m.type === 'photo'),
+      ...state.photos,
+    ];
+
+    videosCountEl.textContent = String(allVideos.length);
+    photosCountEl.textContent = String(allPhotos.length);
+
+    for (const tab of mediaTabsWrap.querySelectorAll('.curation-tab')) {
+      tab.classList.toggle('is-active', tab.dataset.vsTab === state.libraryTab);
+    }
+
+    const list = state.libraryTab === 'videos' ? allVideos : allPhotos;
+    const inTimelineIds = new Set(state.timeline.map((c) => c.id));
+    libraryGrid.innerHTML = '';
+
+    if (list.length === 0) {
+      libraryEmpty.classList.remove('hidden');
+      libraryEmptyTitle.textContent =
+        state.libraryTab === 'videos'
+          ? 'Nenhum take de vídeo (.mp4) nesta pasta'
+          : 'Nenhuma foto nesta pasta';
+      libraryEmptySub.textContent =
+        state.libraryTab === 'videos'
+          ? 'Você pode montar um Reels incrível usando a aba "Fotos do Álbum" ou subir takes pelo botão "+ Subir mídia do PC".'
+          : 'Selecione outro evento ou suba arquivos do computador.';
+      return;
+    }
+
+    libraryEmpty.classList.add('hidden');
+    const frag = document.createDocumentFragment();
+
+    for (const item of list) {
+      const added = inTimelineIds.has(item.id);
+      const cardEl = document.createElement('article');
+      cardEl.className = `vs-media-card${added ? ' in-timeline' : ''}`;
+
+      const thumb = document.createElement('div');
+      thumb.className = 'vs-media-thumb';
+
+      const img = document.createElement('img');
+      img.src = item.thumbUrl;
+      img.alt = item.name;
+      img.loading = 'lazy';
+      img.addEventListener('error', () => {
+        if (!img.dataset.fb && !item.isLocal) {
+          img.dataset.fb = '1';
+          img.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(item.id)}=w480`;
+        }
+      });
+      thumb.append(img);
+
+      const badge = document.createElement('span');
+      badge.className = 'vs-media-badge';
+      badge.textContent = item.type === 'video' ? 'Vídeo' : 'Foto';
+      thumb.append(badge);
+
+      const durStr = formatShortDur(item.durationMs || (item.naturalDuration || 0) * 1000);
+      if (durStr) {
+        const dur = document.createElement('span');
+        dur.className = 'vs-media-dur';
+        dur.textContent = durStr;
+        thumb.append(dur);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'vs-media-body';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'vs-media-name';
+      nameEl.textContent = item.name;
+      nameEl.title = item.name;
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = `btn vs-media-add-btn ${added ? 'btn-secondary' : 'btn-ghost'}`;
+      addBtn.textContent = added ? '✓ Adicionar de novo' : '+ Adicionar';
+      addBtn.addEventListener('click', () => addMediaToTimeline(item));
+
+      body.append(nameEl, addBtn);
+      cardEl.append(thumb, body);
+      frag.append(cardEl);
+    }
+
+    libraryGrid.append(frag);
+  }
+
+  function renderTimeline() {
+    timelineList.innerHTML = '';
+    if (state.timeline.length === 0) {
+      timelineEmpty.classList.remove('hidden');
+      updateTransportAndExport();
+      return;
+    }
+
+    timelineEmpty.classList.add('hidden');
+    const frag = document.createDocumentFragment();
+
+    state.timeline.forEach((clip, idx) => {
+      const row = document.createElement('article');
+      row.className = `vs-clip-row${clip.uid === state.activePlayUid ? ' is-active-play' : ''}`;
+      row.dataset.uid = clip.uid;
+      row.draggable = true;
+
+      row.addEventListener('dragstart', () => {
+        state.dragSourceUid = clip.uid;
+        row.classList.add('is-dragging');
+      });
+      row.addEventListener('dragend', () => {
+        state.dragSourceUid = '';
+        row.classList.remove('is-dragging');
+      });
+      row.addEventListener('dragover', (e) => e.preventDefault());
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (!state.dragSourceUid || state.dragSourceUid === clip.uid) return;
+        const fromIdx = state.timeline.findIndex((c) => c.uid === state.dragSourceUid);
+        const toIdx = state.timeline.findIndex((c) => c.uid === clip.uid);
+        if (fromIdx === -1 || toIdx === -1) return;
+        const [moved] = state.timeline.splice(fromIdx, 1);
+        state.timeline.splice(toIdx, 0, moved);
+        renderAll();
+        if (fromIdx === 0 || toIdx === 0) renderStillPreview();
+      });
+
+      const thumb = document.createElement('div');
+      thumb.className = 'vs-clip-thumb';
+      const img = document.createElement('img');
+      img.src = clip.thumbUrl;
+      img.alt = clip.name;
+      const idxBadge = document.createElement('span');
+      idxBadge.className = 'vs-clip-index';
+      idxBadge.textContent = `#${idx + 1}`;
+      thumb.append(img, idxBadge);
+
+      const main = document.createElement('div');
+      main.className = 'vs-clip-main';
+
+      const head = document.createElement('div');
+      head.className = 'vs-clip-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'vs-clip-name';
+      nameEl.textContent = clip.name;
+      nameEl.title = clip.name;
+
+      const typeBadge = document.createElement('span');
+      typeBadge.className = 'status-badge status-auto';
+      typeBadge.textContent =
+        clip.type === 'video'
+          ? `Vídeo • ${getClipDuration(clip).toFixed(1)}s`
+          : `Foto • ${getClipDuration(clip).toFixed(1)}s`;
+      head.append(nameEl, typeBadge);
+
+      if (clip.reason) {
+        const reasonSpan = document.createElement('span');
+        reasonSpan.className = 'vs-clip-reason';
+        reasonSpan.textContent = `IA: ${clip.reason}`;
+        head.append(reasonSpan);
+      }
+
+      const controls = document.createElement('div');
+      controls.className = 'vs-clip-controls';
+
+      if (clip.type === 'video') {
+        const startWrap = document.createElement('label');
+        startWrap.className = 'vs-trim-field';
+        startWrap.append(document.createTextNode('Início (s):'));
+        const startIn = document.createElement('input');
+        startIn.type = 'number';
+        startIn.min = '0';
+        startIn.step = '0.5';
+        startIn.value = String(clip.trimStart);
+        startIn.addEventListener('change', () => {
+          const v = Math.max(0, Number(startIn.value) || 0);
+          clip.trimStart = v;
+          if (clip.trimEnd <= v + 0.5) clip.trimEnd = Math.round((v + 2) * 10) / 10;
+          renderTimeline();
+        });
+        startWrap.append(startIn);
+
+        const endWrap = document.createElement('label');
+        endWrap.className = 'vs-trim-field';
+        endWrap.append(document.createTextNode('Fim (s):'));
+        const endIn = document.createElement('input');
+        endIn.type = 'number';
+        endIn.min = '0.5';
+        endIn.step = '0.5';
+        if (clip.naturalDuration > 0) endIn.max = String(clip.naturalDuration);
+        endIn.value = String(clip.trimEnd);
+        endIn.addEventListener('change', () => {
+          let v = Math.max(clip.trimStart + 0.5, Number(endIn.value) || clip.trimStart + 3);
+          if (clip.naturalDuration > 0) v = Math.min(clip.naturalDuration, v);
+          clip.trimEnd = Math.round(v * 10) / 10;
+          renderTimeline();
+        });
+        endWrap.append(endIn);
+
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = `btn btn-sm ${clip.muted ? 'btn-secondary' : 'btn-ghost'}`;
+        muteBtn.textContent = clip.muted ? '🔇 Mudo' : '🔊 Som';
+        muteBtn.addEventListener('click', () => {
+          clip.muted = !clip.muted;
+          renderTimeline();
+        });
+
+        controls.append(startWrap, endWrap, muteBtn);
+      } else {
+        const durWrap = document.createElement('label');
+        durWrap.className = 'vs-trim-field';
+        durWrap.append(document.createTextNode('Duração na tela (s):'));
+        const durIn = document.createElement('input');
+        durIn.type = 'number';
+        durIn.min = '1';
+        durIn.max = '10';
+        durIn.step = '0.5';
+        durIn.value = String(clip.trimEnd);
+        durIn.addEventListener('change', () => {
+          clip.trimEnd = Math.max(1, Math.min(10, Number(durIn.value) || 2.5));
+          renderTimeline();
+        });
+        durWrap.append(durIn);
+        controls.append(durWrap);
+      }
+
+      main.append(head, controls);
+
+      const actions = document.createElement('div');
+      actions.className = 'vs-clip-actions';
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'btn btn-ghost btn-sm';
+      upBtn.textContent = '↑';
+      upBtn.title = 'Mover para cima';
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener('click', () => {
+        [state.timeline[idx - 1], state.timeline[idx]] = [
+          state.timeline[idx],
+          state.timeline[idx - 1],
+        ];
+        renderAll();
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'btn btn-ghost btn-sm';
+      downBtn.textContent = '↓';
+      downBtn.title = 'Mover para baixo';
+      downBtn.disabled = idx === state.timeline.length - 1;
+      downBtn.addEventListener('click', () => {
+        [state.timeline[idx + 1], state.timeline[idx]] = [
+          state.timeline[idx],
+          state.timeline[idx + 1],
+        ];
+        renderAll();
+      });
+
+      const testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'btn btn-ghost btn-sm';
+      testBtn.textContent = '▶';
+      testBtn.title = 'Pré-visualizar a partir deste take';
+      testBtn.addEventListener('click', () => {
+        if (state.playing) stopPlayback();
+        runTimelinePlayback({ record: false, startIndex: idx });
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger-ghost btn-sm';
+      delBtn.textContent = '✕';
+      delBtn.title = 'Remover da linha do tempo';
+      delBtn.addEventListener('click', () => {
+        state.timeline.splice(idx, 1);
+        renderAll();
+        if (idx === 0) renderStillPreview();
+      });
+
+      actions.append(upBtn, downBtn, testBtn, delBtn);
+      row.append(thumb, main, actions);
+      frag.append(row);
+    });
+
+    timelineList.append(frag);
+    updateTransportAndExport();
+  }
+
+  function renderAll() {
+    renderLibrary();
+    renderTimeline();
+    updateTransportAndExport();
+  }
+
+  /* ==================== LOAD ALBUM ==================== */
+  async function loadAlbum(folderId, { keepSubfolderMenu = false } = {}) {
+    if (!folderId) return;
+    stopPlayback();
+    showError('');
+    aiRationaleEl.classList.add('hidden');
+    outputCard.classList.add('hidden');
+
+    state.activeFolderId = folderId;
+    state.videos = [];
+    state.photos = [];
+    state.timeline = [];
+
+    setBusy(true);
+    showProgress('Carregando takes e fotos do evento...', 'Consultando Google Drive...', 30);
+
+    try {
+      const data = await vsApi(`/api/video/album/${encodeURIComponent(folderId)}`);
+      state.activeFolderName = data.folder?.name || 'Evento da Paróquia';
+      state.videos = data.videos || [];
+      state.photos = data.photos || [];
+      titleTextInput.value = state.activeFolderName;
+
+      if (!keepSubfolderMenu) {
+        state.subfolders = data.subfolders || [];
+        if (state.subfolders.length > 0) {
+          subfolderSelect.innerHTML = '';
+          const rootOpt = document.createElement('option');
+          rootOpt.value = folderId;
+          rootOpt.textContent = `Pasta principal (${state.activeFolderName})`;
+          subfolderSelect.append(rootOpt);
+          for (const sf of state.subfolders) {
+            const opt = document.createElement('option');
+            opt.value = sf.id;
+            opt.textContent = sf.name;
+            subfolderSelect.append(opt);
+          }
+          subfolderSelect.value = folderId;
+          subfolderWrap.classList.remove('hidden');
+        } else {
+          subfolderWrap.classList.add('hidden');
+        }
+      }
+
+      // Default to Videos tab if album has videos, otherwise Photos tab
+      state.libraryTab = state.videos.length > 0 ? 'videos' : 'photos';
+      renderAll();
+      renderStillPreview();
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      hideProgress();
+      setBusy(false);
+    }
+  }
+
+  /* ==================== EVENTS ==================== */
+  googleConnectBtn.addEventListener('click', () => {
+    ensureGoogleConnected();
+  });
+
+  albumSelect.addEventListener('change', () => {
+    state.selectedRootFolderId = albumSelect.value;
+    if (albumSelect.value) {
+      loadAlbum(albumSelect.value, { keepSubfolderMenu: false });
+    }
+  });
+
+  subfolderSelect.addEventListener('change', () => {
+    if (subfolderSelect.value) {
+      loadAlbum(subfolderSelect.value, { keepSubfolderMenu: true });
+    }
+  });
+
+  reloadBtn.addEventListener('click', () => {
+    if (state.activeFolderId) {
+      loadAlbum(state.activeFolderId, {
+        keepSubfolderMenu: state.activeFolderId !== state.selectedRootFolderId,
+      });
+    }
+  });
+
+  aspectSelect.addEventListener('change', () => {
+    updateCanvasDimensions();
+    updateTransportAndExport();
+  });
+  qualitySelect.addEventListener('change', updateCanvasDimensions);
+  fitSelect.addEventListener('change', () => {
+    if (!state.playing) renderStillPreview();
+  });
+
+  showTitleInput.addEventListener('change', () => {
+    if (!state.playing) renderStillPreview();
+  });
+  titleTextInput.addEventListener('input', () => {
+    if (!state.playing) renderStillPreview();
+  });
+  subtitleTextInput.addEventListener('input', () => {
+    if (!state.playing) renderStillPreview();
+  });
+  showWatermarkInput.addEventListener('change', () => {
+    if (!state.playing) renderStillPreview();
+  });
+
+  mediaTabsWrap.addEventListener('click', (e) => {
+    const btn = e.target.closest('.curation-tab');
+    if (!btn) return;
+    state.libraryTab = btn.dataset.vsTab || 'videos';
+    renderLibrary();
+  });
+
+  addAllVideosBtn.addEventListener('click', () => {
+    for (const v of state.videos) addMediaToTimeline(v);
+    callbacks.showToast(`${state.videos.length} take(s) adicionado(s) à linha do tempo!`);
+  });
+
+  aiPlanBtn.addEventListener('click', () => {
+    generateAiStoryboard();
+  });
+
+  localMediaInput.addEventListener('change', async () => {
+    const files = Array.from(localMediaInput.files || []);
+    localMediaInput.value = '';
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      const isVid = file.type.startsWith('video/');
+      const isImg = file.type.startsWith('image/');
+      if (!isVid && !isImg) continue;
+      const blobUrl = URL.createObjectURL(file);
+      const id = `local-${uidCounter++}`;
+      let naturalDuration = 0;
+      let thumbUrl = blobUrl;
+
+      if (isVid) {
+        try {
+          const meta = await probeVideoMetadata(blobUrl);
+          naturalDuration = Math.round(meta.duration * 10) / 10;
+        } catch {
+          naturalDuration = 4;
+        }
+        // Generate simple SVG placeholder thumb for local video
+        thumbUrl =
+          'data:image/svg+xml;utf8,' +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#0f172a"/><polygon points="66,42 104,60 66,78" fill="#ffffff"/></svg>'
+          );
+      }
+
+      const item = {
+        id,
+        type: isVid ? 'video' : 'photo',
+        name: file.name,
+        thumbUrl,
+        isLocal: true,
+        localBlobUrl: blobUrl,
+        naturalDuration,
+        durationMs: naturalDuration * 1000,
+      };
+      state.localMedia.unshift(item);
+      addMediaToTimeline(item);
+    }
+    renderAll();
+    callbacks.showToast(`${files.length} arquivo(s) adicionado(s) à linha do tempo!`);
+  });
+
+  musicInput.addEventListener('change', async () => {
+    const file = musicInput.files?.[0];
+    musicInput.value = '';
+    if (!file) return;
+
+    showError('');
+    try {
+      const ac = ensureAudioGraph();
+      const arr = await file.arrayBuffer();
+      const buffer = await ac.decodeAudioData(arr);
+      state.music.name = file.name;
+      state.music.buffer = buffer;
+      state.music.duration = Math.floor(buffer.duration);
+      state.music.offset = 0;
+
+      musicNameEl.textContent = `${file.name} (${formatShortDur(buffer.duration * 1000)})`;
+      musicInfo.classList.remove('hidden');
+      musicOffsetInput.max = String(Math.max(0, state.music.duration - 5));
+      musicOffsetInput.value = '0';
+      musicOffsetVal.textContent = '0s';
+      musicOffsetWrap.classList.remove('hidden');
+
+      // Gently lower original audio by default when music is added
+      state.origVolume = 0.15;
+      origVolInput.value = '15';
+      origVolVal.textContent = '15%';
+      if (videoGainNode) videoGainNode.gain.value = 0.15;
+
+      updateTransportAndExport();
+      callbacks.showToast(`Música "${file.name}" carregada!`);
+    } catch {
+      showError('Não foi possível decodificar este arquivo de áudio. Use MP3, WAV ou M4A.');
+    }
+  });
+
+  musicRemoveBtn.addEventListener('click', () => {
+    stopMusicPlayback();
+    state.music = {
+      name: '',
+      buffer: null,
+      duration: 0,
+      offset: 0,
+      volume: Number(musicVolInput.value) / 100,
+    };
+    musicInfo.classList.add('hidden');
+    musicOffsetWrap.classList.add('hidden');
+    updateTransportAndExport();
+  });
+
+  musicVolInput.addEventListener('input', () => {
+    const v = Number(musicVolInput.value) || 0;
+    state.music.volume = v / 100;
+    musicVolVal.textContent = `${v}%`;
+    if (activeMusicGain) activeMusicGain.gain.value = state.music.volume;
+  });
+
+  origVolInput.addEventListener('input', () => {
+    const v = Number(origVolInput.value) || 0;
+    state.origVolume = v / 100;
+    origVolVal.textContent = `${v}%`;
+    if (videoGainNode) videoGainNode.gain.value = state.origVolume;
+  });
+
+  musicOffsetInput.addEventListener('input', () => {
+    const v = Number(musicOffsetInput.value) || 0;
+    state.music.offset = v;
+    musicOffsetVal.textContent = `${v}s`;
+  });
+
+  playBtn.addEventListener('click', () => {
+    if (state.playing) return;
+    runTimelinePlayback({ record: false, startIndex: 0 });
+  });
+
+  stopBtn.addEventListener('click', () => {
+    stopPlayback();
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    stopPlayback();
+  });
+
+  clearTimelineBtn.addEventListener('click', () => {
+    stopPlayback();
+    state.timeline = [];
+    aiRationaleEl.classList.add('hidden');
+    renderAll();
+    renderStillPreview();
+  });
+
+  exportBtn.addEventListener('click', () => {
+    if (state.playing || state.exporting) return;
+    runTimelinePlayback({ record: true, startIndex: 0 });
+  });
+
+  uploadDriveBtn.addEventListener('click', () => {
+    uploadFinishedVideoToDrive();
+  });
+
+  /* ==================== PUBLIC BRIDGE FOR APP.JS ==================== */
+  window.VideoStudio = {
+    init(opts = {}) {
+      callbacks = { ...callbacks, ...opts };
+      updateCanvasDimensions();
+      renderAuthUi();
+      window.PhotoCurator?.onAuthChange?.(() => renderAuthUi());
+    },
+
+    onLogout() {
+      stopPlayback();
+      card.classList.add('hidden');
+      state.videos = [];
+      state.photos = [];
+      state.timeline = [];
+    },
+
+    setAlbums(albums, hasDriveApiKey) {
+      state.albums = Array.isArray(albums) ? albums : [];
+      if (!hasDriveApiKey || state.albums.length === 0) {
+        card.classList.add('hidden');
+        return;
+      }
+
+      card.classList.remove('hidden');
+      const prevVal = albumSelect.value;
+      albumSelect.innerHTML = '';
+
+      for (const alb of state.albums) {
+        const opt = document.createElement('option');
+        opt.value = alb.folderId;
+        opt.textContent = alb.label;
+        albumSelect.append(opt);
+      }
+
+      const nextId =
+        prevVal && state.albums.some((a) => a.folderId === prevVal)
+          ? prevVal
+          : state.albums[0].folderId;
+      albumSelect.value = nextId;
+
+      if (nextId && nextId !== state.selectedRootFolderId) {
+        state.selectedRootFolderId = nextId;
+        loadAlbum(nextId, { keepSubfolderMenu: false });
+      }
+    },
+
+    openAlbum(folderId) {
+      if (!folderId) return;
+      card.classList.remove('hidden');
+      if (albumSelect.querySelector(`option[value="${CSS.escape(folderId)}"]`)) {
+        albumSelect.value = folderId;
+      }
+      state.selectedRootFolderId = folderId;
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      loadAlbum(folderId, { keepSubfolderMenu: false });
+    },
+  };
+})();

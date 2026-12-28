@@ -410,6 +410,290 @@
         </div>
       </section>
 
+      <!-- Estúdio de Vídeo / Reels da Pascom -->
+      <section id="video-studio-card" class="card video-studio-card hidden">
+        <div class="curation-header">
+          <div>
+            <div class="curation-title-row">
+              <h2>Estúdio de Vídeo &amp; Reels</h2>
+              <span class="curation-engine-pill is-ai">9:16 • 4:5 • 16:9</span>
+            </div>
+            <p class="curation-subtitle">
+              Monte vídeos curtos e Reels juntando os takes <code>.mp4</code> e as melhores fotos do evento, com corte de trechos, música de fundo, título da Paróquia e roteiro sugerido pelo Gemini IA.
+            </p>
+          </div>
+
+          <div class="curation-auth-box">
+            <div id="vs-google-status" class="google-status-pill hidden">
+              <span class="google-dot"></span>
+              <span id="vs-google-email">Google Drive conectado</span>
+            </div>
+            <button id="vs-google-connect" type="button" class="btn btn-google btn-sm">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+                <path fill="#FBBC05" d="M5.27 14.29A7.22 7.22 0 0 1 4.88 12c0-.79.14-1.56.39-2.29V6.62H1.29A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/>
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+              </svg>
+              <span>Conectar Google Drive</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Barra de configuração do projeto de vídeo -->
+        <div class="curation-controls">
+          <div class="vs-controls-grid">
+            <div class="field">
+              <label for="vs-album">Evento / Pasta</label>
+              <select id="vs-album"></select>
+            </div>
+
+            <div id="vs-subfolder-wrap" class="field hidden">
+              <label for="vs-subfolder">Subpasta</label>
+              <select id="vs-subfolder"></select>
+            </div>
+
+            <div class="field">
+              <label for="vs-aspect">Formato do vídeo</label>
+              <select id="vs-aspect">
+                <option value="9:16" selected>Reels / Stories (9:16 vertical)</option>
+                <option value="4:5">Feed Instagram (4:5)</option>
+                <option value="16:9">Horizontal / YouTube (16:9)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="vs-quality">Resolução</label>
+              <select id="vs-quality">
+                <option value="720" selected>HD 720p (rápido e leve)</option>
+                <option value="1080">Full HD 1080p (alta definição)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="vs-fit">Enquadramento</label>
+              <select id="vs-fit">
+                <option value="cover" selected>Preencher tela (Cover)</option>
+                <option value="blur">Ajustar com fundo desfocado</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="vs-transition">Transição entre takes</label>
+              <select id="vs-transition">
+                <option value="fade" selected>Fade suave (0,4s)</option>
+                <option value="cut">Corte seco (dinâmico)</option>
+                <option value="black">Escurecer (Fade preto)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="vs-ai-bar">
+            <div class="vs-ai-left">
+              <label for="vs-target-duration" class="vs-inline-label">Duração alvo:</label>
+              <select id="vs-target-duration" class="vs-compact-select">
+                <option value="25">~25s (curto)</option>
+                <option value="35" selected>~35s (Reels ideal)</option>
+                <option value="50">~50s (completo)</option>
+                <option value="65">~65s (resumo longo)</option>
+              </select>
+              <button id="vs-ai-plan-btn" type="button" class="btn btn-primary btn-sm">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+                </svg>
+                <span>Sugerir roteiro com Gemini IA</span>
+              </button>
+              <button id="vs-add-all-videos-btn" type="button" class="btn btn-secondary btn-sm">
+                + Todos os takes
+              </button>
+              <button id="vs-reload-btn" type="button" class="btn btn-ghost btn-sm">
+                Recarregar pasta
+              </button>
+            </div>
+            <label class="btn btn-ghost btn-sm vs-file-btn">
+              <span>+ Subir mídia do PC</span>
+              <input id="vs-local-media-input" type="file" accept="video/*,image/*" multiple hidden />
+            </label>
+          </div>
+        </div>
+
+        <p id="vs-ai-rationale" class="alert alert-info hidden"></p>
+        <p id="vs-error" class="alert alert-error hidden" role="alert"></p>
+
+        <!-- Progresso de carregamento / IA / renderização / upload -->
+        <div id="vs-progress" class="curation-progress hidden">
+          <div class="curation-progress-top">
+            <div>
+              <strong id="vs-progress-title">Processando...</strong>
+              <span id="vs-progress-detail" class="curation-progress-detail"></span>
+            </div>
+            <button id="vs-cancel-btn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+          </div>
+          <div class="curation-progress-track">
+            <div id="vs-progress-fill" class="curation-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Estúdio principal: Biblioteca à esquerda + Monitor e Controles à direita -->
+        <div class="vs-workspace">
+          <!-- Biblioteca do evento -->
+          <div class="vs-library-pane">
+            <div class="vs-pane-header">
+              <div class="curation-tabs vs-media-tabs">
+                <button type="button" class="curation-tab is-active" data-vs-tab="videos">
+                  Takes de Vídeo <span id="vs-videos-count" class="tab-count">0</span>
+                </button>
+                <button type="button" class="curation-tab" data-vs-tab="photos">
+                  Fotos do Álbum <span id="vs-photos-count" class="tab-count">0</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="vs-library-empty" class="empty-state hidden">
+              <p id="vs-library-empty-title" class="empty-title">Nenhuma mídia encontrada</p>
+              <p id="vs-library-empty-sub" class="empty-sub"></p>
+            </div>
+
+            <div id="vs-library-grid" class="vs-library-grid"></div>
+          </div>
+
+          <!-- Monitor de preview + Áudio + Identidade -->
+          <div class="vs-preview-pane">
+            <div class="vs-stage-wrap">
+              <canvas id="vs-canvas" width="720" height="1280" class="vs-canvas ratio-9-16"></canvas>
+              <div id="vs-stage-overlay" class="vs-stage-overlay">
+                Adicione takes ou fotos à linha do tempo para pré-visualizar
+              </div>
+            </div>
+
+            <div class="vs-transport">
+              <button id="vs-play-btn" type="button" class="btn btn-primary btn-sm" disabled>▶ Pré-visualizar</button>
+              <button id="vs-stop-btn" type="button" class="btn btn-ghost btn-sm" disabled>⏹ Parar</button>
+              <span id="vs-timecode" class="vs-timecode">00:00.0 / 00:00.0</span>
+            </div>
+
+            <!-- Música e Áudio -->
+            <div class="vs-panel-box">
+              <div class="vs-panel-title-row">
+                <h4>Música de fundo &amp; Áudio</h4>
+                <label class="btn btn-secondary btn-sm vs-file-btn">
+                  <span>Escolher MP3 / Áudio</span>
+                  <input id="vs-music-input" type="file" accept="audio/*" hidden />
+                </label>
+              </div>
+
+              <div id="vs-music-info" class="vs-music-info hidden">
+                <span id="vs-music-name" class="vs-music-name"></span>
+                <button id="vs-music-remove" type="button" class="link-inline-btn">Remover</button>
+              </div>
+
+              <div class="vs-sliders-grid">
+                <div class="vs-slider-field">
+                  <div class="vs-slider-head">
+                    <label for="vs-music-vol">Volume da música</label>
+                    <span id="vs-music-vol-val">75%</span>
+                  </div>
+                  <input id="vs-music-vol" type="range" min="0" max="100" value="75" />
+                </div>
+
+                <div class="vs-slider-field">
+                  <div class="vs-slider-head">
+                    <label for="vs-orig-vol">Som original dos takes</label>
+                    <span id="vs-orig-vol-val">35%</span>
+                  </div>
+                  <input id="vs-orig-vol" type="range" min="0" max="100" value="35" />
+                </div>
+
+                <div id="vs-music-offset-wrap" class="vs-slider-field hidden">
+                  <div class="vs-slider-head">
+                    <label for="vs-music-offset">Começar música em</label>
+                    <span id="vs-music-offset-val">0s</span>
+                  </div>
+                  <input id="vs-music-offset" type="range" min="0" max="180" step="1" value="0" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Identidade / Título da Paróquia -->
+            <div class="vs-panel-box">
+              <h4>Abertura &amp; Assinatura da Paróquia</h4>
+              <div class="vs-branding-stack">
+                <label class="checkbox-field">
+                  <input id="vs-show-title" type="checkbox" checked />
+                  <span>Exibir título na abertura (primeiros 3,2s)</span>
+                </label>
+                <div class="form-row">
+                  <div class="field">
+                    <label for="vs-title-text">Título do vídeo</label>
+                    <input id="vs-title-text" type="text" maxlength="60" placeholder="Vigília de Natal" />
+                  </div>
+                  <div class="field">
+                    <label for="vs-subtitle-text">Subtítulo / Paróquia</label>
+                    <input id="vs-subtitle-text" type="text" maxlength="80" value="Paróquia Santa Cruz • Londrina" />
+                  </div>
+                </div>
+                <label class="checkbox-field">
+                  <input id="vs-show-watermark" type="checkbox" checked />
+                  <span>Assinatura discreta &ldquo;PASCOM • Paróquia Santa Cruz&rdquo;</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Linha do Tempo -->
+        <div class="vs-timeline-section">
+          <div class="vs-timeline-header">
+            <div>
+              <h3>Linha do Tempo <span id="vs-timeline-summary" class="count-badge">0 clipes • 0,0s</span></h3>
+              <p class="vs-timeline-hint">Arraste ou use as setas para reordenar, e ajuste início/fim (em segundos) para pegar só o melhor trecho de cada take.</p>
+            </div>
+            <button id="vs-clear-timeline-btn" type="button" class="btn btn-ghost btn-sm" disabled>
+              Limpar linha do tempo
+            </button>
+          </div>
+
+          <div id="vs-timeline-empty" class="empty-state">
+            <p class="empty-title">Linha do tempo vazia</p>
+            <p class="empty-sub">Clique em <strong>+ Adicionar</strong> nos takes/fotos acima ou use <strong>Sugerir roteiro com Gemini IA</strong> para montar automaticamente.</p>
+          </div>
+
+          <div id="vs-timeline-list" class="vs-timeline-list"></div>
+        </div>
+
+        <!-- Barra de Exportação -->
+        <div class="curation-action-bar vs-export-bar">
+          <div class="curation-action-summary">
+            <strong id="vs-export-headline">Adicione takes à linha do tempo para exportar o vídeo</strong>
+            <span id="vs-export-sub" class="curation-action-sub">A renderização acontece no seu navegador sem custo de servidor e gera vídeo pronto para Instagram e WhatsApp.</span>
+          </div>
+          <div class="curation-action-buttons">
+            <button id="vs-export-btn" type="button" class="btn btn-primary" disabled>
+              Exportar Vídeo Pronto
+            </button>
+          </div>
+        </div>
+
+        <!-- Resultado final pronto para baixar ou salvar no Drive -->
+        <div id="vs-output-card" class="vs-output-card hidden">
+          <div class="vs-output-header">
+            <div>
+              <h4>Vídeo pronto!</h4>
+              <p id="vs-output-meta" class="vs-output-meta"></p>
+            </div>
+            <div class="vs-output-actions">
+              <a id="vs-download-link" href="#" download="video-pascom.mp4" class="btn btn-primary btn-sm">
+                Baixar vídeo
+              </a>
+              <button id="vs-upload-drive-btn" type="button" class="btn btn-secondary btn-sm">
+                Salvar na pasta do evento no Drive
+              </button>
+            </div>
+          </div>
+          <video id="vs-output-video" class="vs-output-video" controls playsinline></video>
+        </div>
+      </section>
+
       <!-- Formulário de link personalizado -->
       <section class="card" id="create-link-section">
         <div class="card-header">
@@ -687,6 +971,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="/assets/curator.js"></script>
+  <script src="/assets/videoStudio.js"></script>
   <script src="/assets/app.js"></script>
 </body>
 </html>

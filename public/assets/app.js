@@ -348,11 +348,13 @@
     if (!state.hasDriveApiKey) {
       carouselCard.classList.add('hidden');
       window.PhotoCurator?.setAlbums([], false);
+      window.VideoStudio?.setAlbums([], false);
       return;
     }
 
     const albums = getAvailableAlbumsForCarousel();
     window.PhotoCurator?.setAlbums(albums, state.hasDriveApiKey);
+    window.VideoStudio?.setAlbums(albums, state.hasDriveApiKey);
     if (albums.length === 0) {
       carouselCard.classList.add('hidden');
       return;
@@ -613,6 +615,15 @@
         window.PhotoCurator?.openAlbum(sf.folderId);
       });
       actions.append(curateBtn);
+
+      const videoBtn = document.createElement('button');
+      videoBtn.type = 'button';
+      videoBtn.className = 'btn btn-secondary btn-sm';
+      videoBtn.textContent = 'Montar Vídeo';
+      videoBtn.addEventListener('click', () => {
+        window.VideoStudio?.openAlbum(sf.folderId);
+      });
+      actions.append(videoBtn);
 
       if (!sf.customSlug) {
         const customBtn = document.createElement('button');
@@ -902,6 +913,11 @@
         onSessionExpired: showLogin,
         onDriveChanged: () => loadSubfolders(true),
       });
+      window.VideoStudio?.init({
+        showToast,
+        onSessionExpired: showLogin,
+        onDriveChanged: () => loadSubfolders(true),
+      });
       await Promise.all([loadSettings(), loadLinks()]);
       await loadSubfolders();
     } catch (err) {
@@ -918,6 +934,7 @@
       // ignore
     }
     window.PhotoCurator?.onLogout();
+    window.VideoStudio?.onLogout();
     showLogin();
   });
 
@@ -1155,6 +1172,11 @@
       state.hasDriveApiKey = Boolean(me.hasDriveApiKey);
       showApp();
       await window.PhotoCurator?.init({
+        showToast,
+        onSessionExpired: showLogin,
+        onDriveChanged: () => loadSubfolders(true),
+      });
+      window.VideoStudio?.init({
         showToast,
         onSessionExpired: showLogin,
         onDriveChanged: () => loadSubfolders(true),

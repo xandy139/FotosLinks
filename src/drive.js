@@ -642,6 +642,62 @@ export async function listAllFolderPhotos(
   return photos;
 }
 
+export async function listAllFolderVideos(
+  folderId,
+  { accessToken = '', maxVideos = 200 } = {}
+) {
+  const videos = [];
+  let pageToken = '';
+  const q = `'${escapeDriveQuery(
+    folderId
+  )}' in parents and mimeType contains 'video/' and trashed = false`;
+
+  do {
+    const remaining = maxVideos - videos.length;
+    if (remaining <= 0) break;
+    const pageSize = Math.min(100, remaining);
+    const params = new URLSearchParams({
+      q,
+      pageSize: String(pageSize),
+      orderBy: 'name asc',
+      fields:
+        'nextPageToken,files(id,name,mimeType,size,createdTime,videoMediaMetadata(width,height,durationMillis),webContentLink)',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+
+    const data = await driveFetch(`?${params.toString()}`, { accessToken });
+    for (const file of data.files || []) {
+      videos.push({
+        id: String(file.id),
+        type: 'video',
+        name: String(file.name || 'Vídeo'),
+        mimeType: String(file.mimeType || 'video/mp4'),
+        size: Number(file.size) || 0,
+        width: Number(file.videoMediaMetadata?.width) || 0,
+        height: Number(file.videoMediaMetadata?.height) || 0,
+        durationMs: Number(file.videoMediaMetadata?.durationMillis) || 0,
+        createdTime: String(file.createdTime || ''),
+        thumbUrl: buildThumbUrl(file.id, 480),
+        previewUrl: buildDriveFilePreviewUrl(file.id),
+        downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
+        viewUrl: buildDriveFileViewUrl(file.id),
+      });
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken && videos.length < maxVideos);
+
+  videos.sort((a, b) => {
+    const cmp = String(a.name).localeCompare(String(b.name));
+    return cmp !== 0
+      ? cmp
+      : String(a.createdTime).localeCompare(String(b.createdTime));
+  });
+
+  return videos;
+}
+
 export async function getDriveUserInfo(accessToken) {
   const token = String(accessToken || '').trim();
   if (!token) {

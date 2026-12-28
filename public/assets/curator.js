@@ -98,6 +98,21 @@
     onDriveChanged: () => {},
   };
 
+  const authListeners = new Set();
+  function notifyAuthListeners() {
+    const info = {
+      connected: Boolean(getValidGoogleToken()),
+      email: state.oauth.email || '',
+    };
+    for (const fn of authListeners) {
+      try {
+        fn(info);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   // DOM references
   const card = document.getElementById('curation-card');
   const geminiPill = document.getElementById('curation-gemini-pill');
@@ -287,6 +302,7 @@
       googleStatus.classList.add('hidden');
       googleConnectBtn.classList.remove('hidden');
     }
+    notifyAuthListeners();
   }
 
   function renderEngineConfigUi() {
@@ -2081,6 +2097,26 @@
   }
 
   window.PhotoCurator = {
+    getGoogleToken() {
+      return getValidGoogleToken();
+    },
+
+    getGoogleEmail() {
+      return getValidGoogleToken() ? state.oauth.email || '' : '';
+    },
+
+    hasGeminiApiKey() {
+      return Boolean(state.hasGeminiApiKey);
+    },
+
+    connectGoogleDrive() {
+      return connectGoogleDrive();
+    },
+
+    onAuthChange(fn) {
+      if (typeof fn === 'function') authListeners.add(fn);
+    },
+
     async init(opts = {}) {
       callbacks = { ...callbacks, ...opts };
       restoreGoogleAuth();
