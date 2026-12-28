@@ -654,12 +654,38 @@ async function assembleFinalVideo({
 
   const inputs = ['-i', mergedPath];
   const hasMusic = Boolean(musicPath && fs.existsSync(musicPath));
-  let musicNeedsLoop = false;
+  let cleanMusicWav = '';
   if (hasMusic) {
     const musicOffset = Math.max(0, Number(project.music?.offsetSec) || 0);
+    const musicVol = Math.max(0, Math.min(1, Number(project.music?.volume ?? 0.75)));
+    const fadeOutStart = Math.max(0, totalTimelineDur - 1.8);
     const musicDur = await probeMediaDuration(musicPath);
-    musicNeedsLoop = musicDur > 0 && musicDur - musicOffset < totalTimelineDur + 1;
-    inputs.push('-vn', '-ss', musicOffset.toFixed(2), '-i', musicPath);
+    const loopFilter =
+      musicDur > 0 && musicDur - musicOffset < totalTimelineDur + 1
+        ? 'aloop=loop=-1:size=2e+09,'
+        : '';
+
+    // Pre-decode MP3/M4A into clean linear PCM WAV so VBR/ID3 timestamps NEVER glitch or duck audio!
+    cleanMusicWav = path.join(TEMP_DIR, 'clean_music.wav');
+    await runCmd('ffmpeg', [
+      '-y',
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-vn',
+      '-ss', musicOffset.toFixed(2),
+      '-i', musicPath,
+      '-af',
+      `aresample=48000,aformat=channel_layouts=stereo,${loopFilter}atrim=0:${totalTimelineDur.toFixed(
+        3
+      )},asetpts=PTS-STARTPTS,volume=${musicVol.toFixed(
+        3
+      )},afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart.toFixed(3)}:d=1.8`,
+      '-t', totalTimelineDur.toFixed(3),
+      '-ar', '48000',
+      '-ac', '2',
+      cleanMusicWav,
+    ]);
+    inputs.push('-i', cleanMusicWav);
   }
 
   const filterLines = [];
@@ -734,27 +760,15 @@ async function assembleFinalVideo({
     project.clips.some((c) => c.type === 'video' && !c.muted);
 
   let curALabel = '[0:a]';
-  if (hasMusic) {
-    const musicVol = Math.max(0, Math.min(1, Number(project.music?.volume ?? 0.75)));
-    const fadeOutStart = Math.max(0, totalTimelineDur - 1.8);
-    const loopPart = musicNeedsLoop ? 'aloop=loop=-1:size=2e+09,' : '';
-    filterLines.push(
-      `[1:a]aresample=48000,aformat=channel_layouts=stereo,${loopPart}atrim=0:${totalTimelineDur.toFixed(
-        3
-      )},asetpts=N/SR/TB,volume=${musicVol.toFixed(
-        3
-      )},afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart.toFixed(
-        3
-      )}:d=1.8[amusic]`
-    );
+  if (hasMusic && cleanMusicWav) {
     if (hasAnyOrigAudio) {
       filterLines.push(
-        `[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,asetpts=N/SR/TB[aorig];[aorig][amusic]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0[afinal]`
+        `[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,asetpts=PTS-STARTPTS[aorig];[aorig][1:a]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0[afinal]`
       );
       curALabel = '[afinal]';
     } else {
-      // Pure music track — bypass amix completely so volume stays 100% rock-steady!
-      curALabel = '[amusic]';
+      // Pure clean WAV music track — bypass amix completely so volume stays 100% rock-steady!
+      curALabel = '1:a';
     }
   }
 
