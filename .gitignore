@@ -3,3 +3,7 @@
 data/
 node_modules/
 *.log
+render-local/cache/
+render-local/temp/
+render-local/videos-prontos/
+render-local/config.json

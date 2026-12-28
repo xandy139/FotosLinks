@@ -23,6 +23,8 @@
 
     music: {
       name: '',
+      file: null,
+      driveFileId: '',
       buffer: null,
       duration: 0,
       offset: 0,
@@ -96,6 +98,11 @@
   const ctx = canvas.getContext('2d');
   const prevCanvas = document.createElement('canvas');
   const prevCtx = prevCanvas.getContext('2d');
+  // Tiny offscreen canvas makes background blur 50x faster than full-1080p blur
+  const blurCanvas = document.createElement('canvas');
+  blurCanvas.width = 160;
+  blurCanvas.height = 160;
+  const blurCtx = blurCanvas.getContext('2d');
   const stageOverlay = document.getElementById('vs-stage-overlay');
   const playBtn = document.getElementById('vs-play-btn');
   const stopBtn = document.getElementById('vs-stop-btn');
@@ -125,6 +132,8 @@
 
   const exportHeadline = document.getElementById('vs-export-headline');
   const exportSub = document.getElementById('vs-export-sub');
+  const saveDriveProjectBtn = document.getElementById('vs-save-drive-project-btn');
+  const downloadProjectBtn = document.getElementById('vs-download-project-btn');
   const exportBtn = document.getElementById('vs-export-btn');
 
   const outputCard = document.getElementById('vs-output-card');
@@ -746,14 +755,21 @@
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
     if (fitMode === 'blur') {
-      // Background blurred cover
-      const bgScale = Math.max(cw / sw, ch / sh) * 1.12;
-      const bw = sw * bgScale;
-      const bh = sh * bgScale;
-      ctx.save();
-      ctx.filter = 'blur(26px) brightness(0.45)';
-      ctx.drawImage(source, (cw - bw) / 2, (ch - bh) / 2, bw, bh);
-      ctx.restore();
+      // Fast 50x blur: blur onto tiny 160px offscreen canvas, then upscale smoothly
+      const bw = Math.max(96, Math.round(cw / 8));
+      const bh = Math.max(96, Math.round(ch / 8));
+      if (blurCanvas.width !== bw || blurCanvas.height !== bh) {
+        blurCanvas.width = bw;
+        blurCanvas.height = bh;
+      }
+      const bgScale = Math.max(bw / sw, bh / sh) * 1.12;
+      const bdw = sw * bgScale;
+      const bdh = sh * bgScale;
+      blurCtx.save();
+      blurCtx.filter = 'blur(5px) brightness(0.45)';
+      blurCtx.drawImage(source, (bw - bdw) / 2, (bh - bdh) / 2, bdw, bdh);
+      blurCtx.restore();
+      ctx.drawImage(blurCanvas, 0, 0, cw, ch);
 
       // Foreground contain with optional gentle Ken Burns scale
       const fgScale = Math.min(cw / sw, ch / sh) * scale;
@@ -1308,6 +1324,7 @@
         await new Promise((resolve) => {
           let finished = false;
           let fallbackTimer = null;
+          let lastPaintPerf = 0;
 
           const finishClip = () => {
             if (finished) return;
@@ -1325,6 +1342,16 @@
               return;
             }
             const localSec = (now - clipStartPerf) / 1000;
+            const isEnding =
+              localSec >= clipDur ||
+              (clip.type === 'video' && curVideoEl && curVideoEl.ended && localSec > 0.25);
+
+            // Cap canvas redraws cleanly at ~30 FPS (saves ~50% GPU/CPU so video decode stays silky smooth)
+            if (!isEnding && lastPaintPerf && now - lastPaintPerf < 31) {
+              return;
+            }
+            lastPaintPerf = now;
+
             const tGlobal = globalElapsed + Math.min(localSec, clipDur);
             const progress = Math.min(1, localSec / Math.max(0.01, clipDur));
 
@@ -1388,10 +1415,7 @@
               );
             }
 
-            if (
-              localSec >= clipDur ||
-              (clip.type === 'video' && curVideoEl && curVideoEl.ended && localSec > 0.25)
-            ) {
+            if (isEnding) {
               finishClip();
               return;
             }
@@ -1403,10 +1427,11 @@
             if (!finished) requestAnimationFrame(rafLoop);
           }
 
-          // Backup timer keeps frames & timing advancing even if rAF is throttled
+          // Backup timer ONLY triggers if rAF gets throttled (> 120ms without paint)
           fallbackTimer = setInterval(() => {
-            if (!finished) paintFrame(performance.now());
-          }, 100);
+            const now = performance.now();
+            if (!finished && now - lastPaintPerf > 120) paintFrame(now);
+          }, 120);
 
           requestAnimationFrame(rafLoop);
         });
@@ -1471,6 +1496,249 @@
     hideProgress();
     highlightActiveClipRow();
     setBusy(false);
+  }
+
+  /* ==================== SAVE PROJECT JSON FOR LOCAL GPU RENDERER ==================== */
+  function buildProjectJson(musicFileId = '') {
+    const aspect = aspectSelect.value || '9:16';
+    const quality = Number(qualitySelect.value) === 1080 ? 1080 : 720;
+    const [width, height] = DIMENSIONS[aspect]?.[quality] || [1080, 1920];
+    return {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      albumFolderId: state.activeFolderId,
+      albumName: state.activeFolderName || 'Evento da Paróquia',
+      settings: {
+        aspect,
+        quality,
+        width,
+        height,
+        fps: 30,
+        fit: fitSelect.value || 'cover',
+        transition: transitionSelect.value || 'fade',
+        transitionDurationSec: transitionSelect.value === 'cut' ? 0 : 0.55,
+        showTitle: showTitleInput.checked,
+        titleText: (titleTextInput.value || state.activeFolderName || '').trim(),
+        subtitleText: (subtitleTextInput.value || '').trim(),
+        showWatermark: showWatermarkInput.checked,
+        watermarkText: 'PASCOM • PARÓQUIA SANTA CRUZ',
+        origVolume: state.origVolume,
+      },
+      music: state.music.name
+        ? {
+            name: state.music.name,
+            driveFileId: musicFileId || state.music.driveFileId || '',
+            offsetSec: Number(state.music.offset) || 0,
+            volume: state.music.volume,
+          }
+        : null,
+      totalDurationSec: getTotalDuration(),
+      clips: state.timeline
+        .filter((c) => !c.isLocal && c.id)
+        .map((c) => ({
+          id: c.id,
+          type: c.type,
+          name: c.name,
+          trimStart: Math.max(0, Number(c.trimStart) || 0),
+          trimEnd: Math.max(0.5, Number(c.trimEnd) || (c.type === 'photo' ? 3.5 : 5.0)),
+          durationSec: getClipDuration(c),
+          muted: Boolean(c.muted),
+          reason: c.reason || '',
+        })),
+    };
+  }
+
+  async function findOrCreateHiddenSubfolderClient(parentFolderId, albumName, token) {
+    const q = encodeURIComponent(
+      `'${parentFolderId.replace(/'/g, "\\'")}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+    );
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const hidden = (data.files || []).find((f) =>
+        /(?:^|[\s\-–—_])ocultas?$/i.test(
+          String(f.name || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+        )
+      );
+      if (hidden?.id) return hidden.id;
+    }
+
+    const createRes = await fetch(
+      'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        body: JSON.stringify({
+          name: `${String(albumName || 'Evento').trim()} - Ocultas`,
+          mimeType: 'application/vnd.google-apps.folder',
+          parents: [parentFolderId],
+        }),
+      }
+    );
+    if (!createRes.ok) throw new Error('Não foi possível criar pasta para salvar a música.');
+    const created = await createRes.json();
+    return created.id;
+  }
+
+  async function uploadOrUpdateDriveFile({ parentId, fileName, mimeType, blob, token }) {
+    const q = encodeURIComponent(
+      `'${parentId.replace(/'/g, "\\'")}' in parents and name = '${fileName.replace(/'/g, "\\'")}' and trashed = false`
+    );
+    const listRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    let existingId = '';
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      existingId = listData.files?.[0]?.id || '';
+    }
+
+    if (existingId) {
+      const updRes = await fetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(
+          existingId
+        )}?uploadType=media&supportsAllDrives=true&fields=id,name`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': mimeType,
+          },
+          body: blob,
+        }
+      );
+      if (!updRes.ok) {
+        throw new Error(`Erro ao atualizar "${fileName}" no Google Drive (HTTP ${updRes.status}).`);
+      }
+      const d = await updRes.json();
+      return d.id;
+    }
+
+    const initRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Upload-Content-Type': mimeType,
+          'X-Upload-Content-Length': String(blob.size),
+        },
+        body: JSON.stringify({
+          name: fileName,
+          parents: [parentId],
+          mimeType,
+        }),
+      }
+    );
+    if (!initRes.ok) {
+      throw new Error(`Erro ao criar "${fileName}" no Google Drive (HTTP ${initRes.status}).`);
+    }
+    const loc = initRes.headers.get('location');
+    const putRes = await fetch(loc, {
+      method: 'PUT',
+      headers: { 'Content-Type': mimeType },
+      body: blob,
+    });
+    if (!putRes.ok) {
+      throw new Error(`Erro ao enviar conteúdo de "${fileName}" (HTTP ${putRes.status}).`);
+    }
+    const created = await putRes.json();
+    return created.id;
+  }
+
+  async function saveProjectToDriveForGpu() {
+    if (state.timeline.length === 0 || !state.activeFolderId) return;
+    showError('');
+
+    const ok = await ensureGoogleConnected();
+    if (!ok) return;
+
+    const token = getGoogleToken();
+    setBusy(true);
+    showProgress('Salvando projeto na pasta do evento no Drive...', 'Preparando linha do tempo...', 20);
+
+    try {
+      let musicFileId = state.music.driveFileId || '';
+      if (state.music.file && !musicFileId) {
+        showProgress(
+          'Enviando música de fundo para a pasta oculta do evento...',
+          state.music.name,
+          45
+        );
+        const hiddenId = await findOrCreateHiddenSubfolderClient(
+          state.activeFolderId,
+          state.activeFolderName,
+          token
+        );
+        musicFileId = await uploadOrUpdateDriveFile({
+          parentId: hiddenId,
+          fileName: state.music.name,
+          mimeType: state.music.file.type || 'audio/mpeg',
+          blob: state.music.file,
+          token,
+        });
+        state.music.driveFileId = musicFileId;
+      }
+
+      const project = buildProjectJson(musicFileId);
+      if (project.clips.length === 0) {
+        throw new Error('Adicione pelo menos 1 foto ou take do Google Drive à linha do tempo.');
+      }
+
+      showProgress(
+        'Salvando pascom-projeto-video.json no Google Drive...',
+        `Pasta: ${state.activeFolderName}`,
+        80
+      );
+
+      const jsonBlob = new Blob([JSON.stringify(project, null, 2)], {
+        type: 'application/json',
+      });
+      await uploadOrUpdateDriveFile({
+        parentId: state.activeFolderId,
+        fileName: 'pascom-projeto-video.json',
+        mimeType: 'application/json',
+        blob: jsonBlob,
+        token,
+      });
+
+      callbacks.showToast(
+        `Projeto salvo em "${state.activeFolderName}/pascom-projeto-video.json"! Agora rode renderizar-video.bat no PC.`
+      );
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      hideProgress();
+      setBusy(false);
+    }
+  }
+
+  function downloadProjectJson() {
+    if (state.timeline.length === 0) return;
+    const project = buildProjectJson();
+    const blob = new Blob([JSON.stringify(project, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'pascom-projeto-video.json';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    callbacks.showToast('Arquivo pascom-projeto-video.json baixado! Arraste-o sobre renderizar-video.bat.');
   }
 
   /* ==================== DIRECT RESUMABLE UPLOAD TO GOOGLE DRIVE ==================== */
@@ -1799,6 +2067,12 @@
     stopBtn.disabled = !(state.playing || state.exporting);
     clearTimelineBtn.disabled = state.busy || state.exporting || !hasClips;
     exportBtn.disabled = state.busy || state.exporting || !hasClips;
+    if (saveDriveProjectBtn) {
+      saveDriveProjectBtn.disabled = state.busy || state.exporting || !hasClips;
+    }
+    if (downloadProjectBtn) {
+      downloadProjectBtn.disabled = state.busy || state.exporting || !hasClips;
+    }
 
     timelineSummary.textContent = `${state.timeline.length} ${state.timeline.length === 1 ? 'clipe' : 'clipes'} • ${total.toFixed(1).replace('.', ',')}s`;
 
@@ -2517,6 +2791,8 @@
       const arr = await file.arrayBuffer();
       const buffer = await ac.decodeAudioData(arr);
       state.music.name = file.name;
+      state.music.file = file;
+      state.music.driveFileId = '';
       state.music.buffer = buffer;
       state.music.duration = Math.floor(buffer.duration);
       state.music.offset = 0;
@@ -2548,6 +2824,8 @@
     stopMusicPlayback();
     state.music = {
       name: '',
+      file: null,
+      driveFileId: '',
       buffer: null,
       duration: 0,
       offset: 0,
@@ -2613,6 +2891,18 @@
     if (state.playing || state.exporting) return;
     runTimelinePlayback({ record: true, startIndex: 0 });
   });
+
+  if (saveDriveProjectBtn) {
+    saveDriveProjectBtn.addEventListener('click', () => {
+      saveProjectToDriveForGpu();
+    });
+  }
+
+  if (downloadProjectBtn) {
+    downloadProjectBtn.addEventListener('click', () => {
+      downloadProjectJson();
+    });
+  }
 
   uploadDriveBtn.addEventListener('click', () => {
     uploadFinishedVideoToDrive();
