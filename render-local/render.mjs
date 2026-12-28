@@ -357,9 +357,9 @@ async function renderNormalizedClip({
   const dur = Math.max(
     0.5,
     Number(clip.durationSec) ||
-      (clip.type === 'photo'
-        ? Number(clip.trimEnd) || 3.5
-        : Math.max(0.5, (Number(clip.trimEnd) || 5) - (Number(clip.trimStart) || 0)))
+    (clip.type === 'photo'
+      ? Number(clip.trimEnd) || 3.5
+      : Math.max(0.5, (Number(clip.trimEnd) || 5) - (Number(clip.trimStart) || 0)))
   );
 
   const blackFadeDur =
@@ -369,30 +369,25 @@ async function renderNormalizedClip({
     const frames = Math.max(15, Math.round(dur * fps));
     const zoomIn = index % 2 === 0;
     const zoomExpr = zoomIn
-      ? `1+0.07*(on/${frames})`
-      : `1.07-0.07*(on/${frames})`;
-    const panDir = index % 3 === 0 ? 1 : index % 3 === 1 ? -1 : 0;
-    const xExpr =
-      panDir === 0
-        ? `iw/2-(iw/zoom/2)`
-        : panDir > 0
-          ? `(iw-iw/zoom)*(0.38+0.24*(on/${frames}))`
-          : `(iw-iw/zoom)*(0.62-0.24*(on/${frames}))`;
+      ? `1+0.08*(on/${frames})`
+      : `1.08-0.08*(on/${frames})`;
 
     const fadeSuffix =
       blackFadeDur > 0
-        ? `${index > 0 ? `,fade=t=in:st=0:d=${blackFadeDur.toFixed(3)}` : ''}${
-            index < total - 1
-              ? `,fade=t=out:st=${Math.max(0, dur - blackFadeDur).toFixed(
-                  3
-                )}:d=${blackFadeDur.toFixed(3)}`
-              : ''
-          }`
+        ? `${index > 0 ? `,fade=t=in:st=0:d=${blackFadeDur.toFixed(3)}` : ''}${index < total - 1
+          ? `,fade=t=out:st=${Math.max(0, dur - blackFadeDur).toFixed(
+            3
+          )}:d=${blackFadeDur.toFixed(3)}`
+          : ''
+        }`
         : '';
 
-    // Supersample 2x before zoompan for ultra-smooth jitter-free Ken Burns motion!
-    const sw = width * 2;
-    const sh = height * 2;
+    // 4x supersampled input + 2x zoompan + Lanczos downscale = 100% sub-pixel silky-smooth Ken Burns (zero shaking!)
+    const superFactor = Math.max(width, height) >= 1600 ? 3 : 4;
+    const sw = width * superFactor;
+    const sh = height * superFactor;
+    const midW = width * 2;
+    const midH = height * 2;
     let vf;
     if (fit === 'blur') {
       vf =
@@ -400,13 +395,15 @@ async function renderNormalizedClip({
         `[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},gblur=sigma=24,eq=brightness=-0.22[bgb];` +
         `[fg]scale=${sw}:${sh}:force_original_aspect_ratio=decrease:flags=lanczos,` +
         `pad=${sw}:${sh}:(ow-iw)/2:(oh-ih)/2:color=black@0,` +
-        `zoompan=z='${zoomExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}[fgz];` +
+        `zoompan=z='${zoomExpr}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=${frames}:s=${midW}x${midH}:fps=${fps},` +
+        `scale=${width}:${height}:flags=lanczos[fgz];` +
         `[bgb][fgz]overlay=0:0:shortest=1${fadeSuffix},format=yuv420p,setsar=1[vout]`;
     } else {
       vf =
         `[0:v]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=lanczos,` +
         `crop=${sw}:${sh},` +
-        `zoompan=z='${zoomExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}${fadeSuffix},` +
+        `zoompan=z='${zoomExpr}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=${frames}:s=${midW}x${midH}:fps=${fps},` +
+        `scale=${width}:${height}:flags=lanczos${fadeSuffix},` +
         `format=yuv420p,setsar=1[vout]`;
     }
 
@@ -448,13 +445,12 @@ async function renderNormalizedClip({
     transition === 'black' ? Math.min(0.4, transDur * 0.65, safeDur * 0.35) : 0;
   const fadeSuffix =
     vBlackFade > 0
-      ? `${index > 0 ? `,fade=t=in:st=0:d=${vBlackFade.toFixed(3)}` : ''}${
-          index < total - 1
-            ? `,fade=t=out:st=${Math.max(0, safeDur - vBlackFade).toFixed(
-                3
-              )}:d=${vBlackFade.toFixed(3)}`
-            : ''
-        }`
+      ? `${index > 0 ? `,fade=t=in:st=0:d=${vBlackFade.toFixed(3)}` : ''}${index < total - 1
+        ? `,fade=t=out:st=${Math.max(0, safeDur - vBlackFade).toFixed(
+          3
+        )}:d=${vBlackFade.toFixed(3)}`
+        : ''
+      }`
       : '';
 
   let vf;
@@ -658,15 +654,12 @@ async function assembleFinalVideo({
 
   const inputs = ['-i', mergedPath];
   const hasMusic = Boolean(musicPath && fs.existsSync(musicPath));
+  let musicNeedsLoop = false;
   if (hasMusic) {
     const musicOffset = Math.max(0, Number(project.music?.offsetSec) || 0);
-    inputs.push(
-      '-vn',
-      '-ss', musicOffset.toFixed(2),
-      '-stream_loop', '-1',
-      '-t', totalTimelineDur.toFixed(3),
-      '-i', musicPath
-    );
+    const musicDur = await probeMediaDuration(musicPath);
+    musicNeedsLoop = musicDur > 0 && musicDur - musicOffset < totalTimelineDur + 1;
+    inputs.push('-vn', '-ss', musicOffset.toFixed(2), '-i', musicPath);
   }
 
   const filterLines = [];
@@ -733,24 +726,36 @@ async function assembleFinalVideo({
     curVLabel = '[vfinal]';
   }
 
-  // Audio mix with background music
+  // Audio mix with background music (never duck music when original clips are silent!)
+  const origVol = Number.isFinite(Number(s.origVolume)) ? Number(s.origVolume) : 0.35;
+  const hasAnyOrigAudio =
+    origVol > 0 &&
+    Array.isArray(project.clips) &&
+    project.clips.some((c) => c.type === 'video' && !c.muted);
+
   let curALabel = '[0:a]';
   if (hasMusic) {
     const musicVol = Math.max(0, Math.min(1, Number(project.music?.volume ?? 0.75)));
     const fadeOutStart = Math.max(0, totalTimelineDur - 1.8);
+    const loopPart = musicNeedsLoop ? 'aloop=loop=-1:size=2e+09,' : '';
     filterLines.push(
-      `[1:a]atrim=0:${totalTimelineDur.toFixed(
+      `[1:a]aresample=48000,aformat=channel_layouts=stereo,${loopPart}atrim=0:${totalTimelineDur.toFixed(
         3
-      )},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${musicVol.toFixed(
+      )},asetpts=N/SR/TB,volume=${musicVol.toFixed(
         3
       )},afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart.toFixed(
         3
       )}:d=1.8[amusic]`
     );
-    filterLines.push(
-      `[0:a][amusic]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[afinal]`
-    );
-    curALabel = '[afinal]';
+    if (hasAnyOrigAudio) {
+      filterLines.push(
+        `[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,asetpts=N/SR/TB[aorig];[aorig][amusic]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0[afinal]`
+      );
+      curALabel = '[afinal]';
+    } else {
+      // Pure music track — bypass amix completely so volume stays 100% rock-steady!
+      curALabel = '[amusic]';
+    }
   }
 
   const args = [
