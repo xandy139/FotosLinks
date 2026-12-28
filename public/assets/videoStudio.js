@@ -146,16 +146,24 @@
   const vsLbIframe = document.getElementById('vs-lb-iframe');
   const vsLbAdd = document.getElementById('vs-lb-add');
 
-  // Reusable hidden playback video + Web Audio graph
-  const playVideoEl = document.createElement('video');
-  playVideoEl.crossOrigin = 'anonymous';
-  playVideoEl.playsInline = true;
-  playVideoEl.preload = 'auto';
+  const DRAFT_KEY_PREFIX = 'pascom_vs_draft_v1:';
+  const RESCUE_KEY = 'pascom_vs_rescue_v1';
+
+  // Double-buffered hidden playback videos + Web Audio graph (eliminates seek gaps during export!)
+  function createHiddenVideo() {
+    const v = document.createElement('video');
+    v.crossOrigin = 'anonymous';
+    v.playsInline = true;
+    v.preload = 'auto';
+    return v;
+  }
+
+  const videoSlots = [createHiddenVideo(), createHiddenVideo()];
+  let activeSlotIndex = 0;
 
   let audioCtx = null;
   let audioDest = null;
-  let videoSourceNode = null;
-  let videoGainNode = null;
+  let videoGainNodes = [null, null];
   let activeMusicSource = null;
   let activeMusicGain = null;
   let silentOsc = null;
@@ -168,12 +176,15 @@
       audioCtx = new AC();
       audioDest = audioCtx.createMediaStreamDestination();
 
-      videoSourceNode = audioCtx.createMediaElementSource(playVideoEl);
-      videoGainNode = audioCtx.createGain();
-      videoGainNode.gain.value = state.origVolume;
-      videoSourceNode.connect(videoGainNode);
-      videoGainNode.connect(audioCtx.destination);
-      videoGainNode.connect(audioDest);
+      videoGainNodes = videoSlots.map((vEl) => {
+        const src = audioCtx.createMediaElementSource(vEl);
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0;
+        src.connect(gain);
+        gain.connect(audioCtx.destination);
+        gain.connect(audioDest);
+        return gain;
+      });
 
       // Keep audio stream alive with inaudible floor so MediaRecorder muxer never stalls
       silentOsc = audioCtx.createOscillator();
@@ -187,6 +198,170 @@
       audioCtx.resume().catch(() => {});
     }
     return audioCtx;
+  }
+
+  /* ==================== AUTO-SAVE & RESCUE DRAFT (localStorage) ==================== */
+  function saveDraft() {
+    if (!state.activeFolderId) return;
+    try {
+      const clips = state.timeline
+        .filter((c) => !c.isLocal && c.id)
+        .map((c) => ({
+          id: c.id,
+          type: c.type,
+          name: c.name,
+          trimStart: Number(c.trimStart) || 0,
+          trimEnd: Number(c.trimEnd) || (c.type === 'photo' ? 3.5 : 5.0),
+          muted: Boolean(c.muted),
+          reason: c.reason || '',
+        }));
+      const draft = {
+        savedAt: Date.now(),
+        folderId: state.activeFolderId,
+        aspect: aspectSelect.value,
+        quality: qualitySelect.value,
+        fit: fitSelect.value,
+        transition: transitionSelect.value,
+        targetDuration: targetDurSelect.value,
+        aiMediaMode: aiMediaModeSelect?.value || 'mixed',
+        showTitle: showTitleInput.checked,
+        titleText: titleTextInput.value,
+        subtitleText: subtitleTextInput.value,
+        showWatermark: showWatermarkInput.checked,
+        origVolume: state.origVolume,
+        musicVolume: state.music.volume,
+        clips,
+      };
+      localStorage.setItem(
+        DRAFT_KEY_PREFIX + state.activeFolderId,
+        JSON.stringify(draft)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function applyDraftSettings(draft) {
+    if (!draft || typeof draft !== 'object') return;
+    if (draft.aspect && DIMENSIONS[draft.aspect]) aspectSelect.value = draft.aspect;
+    if (draft.quality === '720' || draft.quality === '1080') qualitySelect.value = draft.quality;
+    if (draft.fit === 'cover' || draft.fit === 'blur') fitSelect.value = draft.fit;
+    if (['fade', 'cut', 'black'].includes(draft.transition)) transitionSelect.value = draft.transition;
+    if (draft.targetDuration) targetDurSelect.value = String(draft.targetDuration);
+    if (draft.aiMediaMode && aiMediaModeSelect) aiMediaModeSelect.value = draft.aiMediaMode;
+    if (typeof draft.showTitle === 'boolean') showTitleInput.checked = draft.showTitle;
+    if (typeof draft.titleText === 'string' && draft.titleText.trim()) titleTextInput.value = draft.titleText;
+    if (typeof draft.subtitleText === 'string') subtitleTextInput.value = draft.subtitleText;
+    if (typeof draft.showWatermark === 'boolean') showWatermarkInput.checked = draft.showWatermark;
+    if (Number.isFinite(Number(draft.origVolume))) {
+      const ov = Math.max(0, Math.min(1, Number(draft.origVolume)));
+      state.origVolume = ov;
+      origVolInput.value = String(Math.round(ov * 100));
+      origVolVal.textContent = `${Math.round(ov * 100)}%`;
+    }
+    if (Number.isFinite(Number(draft.musicVolume))) {
+      const mv = Math.max(0, Math.min(1, Number(draft.musicVolume)));
+      state.music.volume = mv;
+      musicVolInput.value = String(Math.round(mv * 100));
+      musicVolVal.textContent = `${Math.round(mv * 100)}%`;
+    }
+    updateCanvasDimensions();
+  }
+
+  function restoreDraftForCurrentAlbum() {
+    if (!state.activeFolderId) return false;
+    const allMedia = [...state.videos, ...state.photos];
+    const byId = new Map(allMedia.map((m) => [m.id, m]));
+    const byName = new Map();
+    for (const m of allMedia) {
+      const k = String(m.name || '').trim().toLowerCase();
+      if (k && !byName.has(k)) byName.set(k, m);
+    }
+
+    let draft = null;
+    let fromRescue = false;
+
+    try {
+      const rescueRaw = localStorage.getItem(RESCUE_KEY);
+      if (rescueRaw) {
+        const rescue = JSON.parse(rescueRaw);
+        if (
+          rescue &&
+          Array.isArray(rescue.clips) &&
+          rescue.clips.length > 0 &&
+          (!rescue.folderId || rescue.folderId === state.activeFolderId)
+        ) {
+          draft = rescue;
+          fromRescue = true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    if (!draft) {
+      try {
+        const raw = localStorage.getItem(DRAFT_KEY_PREFIX + state.activeFolderId);
+        if (raw) draft = JSON.parse(raw);
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!draft || !Array.isArray(draft.clips) || draft.clips.length === 0) {
+      return false;
+    }
+
+    const restored = [];
+    for (const c of draft.clips) {
+      const src =
+        (c.id && byId.get(c.id)) ||
+        (c.name && byName.get(String(c.name).trim().toLowerCase()));
+      if (!src) continue;
+      const natDur = src.durationMs
+        ? Math.round((src.durationMs / 1000) * 10) / 10
+        : 0;
+      restored.push({
+        uid: `clip-${uidCounter++}`,
+        id: src.id,
+        type: src.type,
+        name: src.name,
+        apiThumbUrl: src.apiThumbUrl || '',
+        thumbUrl: src.thumbUrl,
+        isLocal: false,
+        localBlobUrl: '',
+        naturalDuration: natDur,
+        trimStart: Math.max(0, Number(c.trimStart) || 0),
+        trimEnd: Math.max(
+          0.5,
+          Number(c.trimEnd) || (src.type === 'photo' ? 3.5 : natDur || 5.0)
+        ),
+        muted: Boolean(c.muted),
+        reason: String(c.reason || ''),
+      });
+    }
+
+    if (restored.length === 0) return false;
+
+    state.timeline = restored;
+    applyDraftSettings(draft);
+
+    if (fromRescue) {
+      try {
+        localStorage.removeItem(RESCUE_KEY);
+      } catch {
+        // ignore
+      }
+      saveDraft();
+      callbacks.showToast(
+        `Linha do tempo resgatada com sucesso (${restored.length} clipes)!`
+      );
+    } else {
+      callbacks.showToast(
+        `Rascunho salvo restaurado (${restored.length} clipes).`
+      );
+    }
+    return true;
   }
 
   function showError(msg) {
@@ -801,19 +976,29 @@
     });
   }
 
-  function loadVideoIntoPlayer(blobUrl, startSec) {
+  function loadVideoIntoSlot(videoEl, blobUrl, startSec) {
     return new Promise((resolve, reject) => {
+      const targetStart = Math.max(0, Number(startSec) || 0);
       let settled = false;
       const cleanup = () => {
-        playVideoEl.removeEventListener('loadeddata', onReady);
-        playVideoEl.removeEventListener('error', onErr);
+        videoEl.removeEventListener('loadeddata', onReady);
+        videoEl.removeEventListener('error', onErr);
       };
       const onReady = async () => {
         if (settled) return;
         settled = true;
         cleanup();
-        if (startSec > 0.05) {
-          await seekVideoTo(playVideoEl, startSec);
+        try {
+          videoEl.pause();
+        } catch {
+          // ignore
+        }
+        // ALWAYS seek to targetStart (even when 0!) so replaying never stays at ended!
+        if (
+          videoEl.ended ||
+          Math.abs((videoEl.currentTime || 0) - targetStart) > 0.05
+        ) {
+          await seekVideoTo(videoEl, targetStart);
         }
         resolve();
       };
@@ -823,13 +1008,13 @@
         cleanup();
         reject(new Error('Falha ao preparar take de vídeo no player.'));
       };
-      playVideoEl.addEventListener('loadeddata', onReady);
-      playVideoEl.addEventListener('error', onErr);
-      if (playVideoEl.src === blobUrl && playVideoEl.readyState >= 2) {
+      videoEl.addEventListener('loadeddata', onReady);
+      videoEl.addEventListener('error', onErr);
+      if (videoEl.src === blobUrl && videoEl.readyState >= 2) {
         onReady();
       } else {
-        playVideoEl.src = blobUrl;
-        playVideoEl.load();
+        videoEl.src = blobUrl;
+        videoEl.load();
       }
     });
   }
@@ -838,10 +1023,15 @@
     state.cancelRequested = true;
     state.playing = false;
     state.activePlayUid = '';
-    try {
-      playVideoEl.pause();
-    } catch {
-      // ignore
+    for (const v of videoSlots) {
+      try {
+        v.pause();
+      } catch {
+        // ignore
+      }
+    }
+    for (const g of videoGainNodes) {
+      if (g) g.gain.value = 0;
     }
     stopMusicPlayback();
     if (activeRecorder && activeRecorder.state === 'recording') {
@@ -877,9 +1067,6 @@
     state.cancelRequested = false;
 
     const clipsToRun = state.timeline.slice(startIndex);
-    const totalDur = clipsToRun.reduce((sum, c) => sum + getClipDuration(c), 0);
-    if (totalDur <= 0) return;
-
     updateCanvasDimensions();
     ensureAudioGraph();
 
@@ -894,6 +1081,34 @@
     } catch (err) {
       hideProgress();
       showError(err.message);
+      setBusy(false);
+      return;
+    }
+
+    // Recompute exact total duration AFTER probing real video lengths!
+    const totalDur = clipsToRun.reduce((sum, c) => sum + getClipDuration(c), 0);
+    if (totalDur <= 0) {
+      hideProgress();
+      setBusy(false);
+      return;
+    }
+
+    // Pre-prepare first video clip BEFORE starting MediaRecorder so zero dead seek time is recorded!
+    activeSlotIndex = 0;
+    if (clipsToRun[0]?.type === 'video') {
+      const firstCached = state.mediaCache.get(clipsToRun[0].id);
+      if (firstCached) {
+        showProgress('Preparando primeiro take...', clipsToRun[0].name, 95);
+        await loadVideoIntoSlot(
+          videoSlots[0],
+          firstCached.blobUrl,
+          clipsToRun[0].trimStart
+        );
+      }
+    }
+
+    if (state.cancelRequested) {
+      hideProgress();
       setBusy(false);
       return;
     }
@@ -929,7 +1144,11 @@
         activeRecorder.onstop = () => resolve();
       });
       activeRecorder.start(250);
-      showProgress('Renderizando vídeo final...', `0,0s de ${totalDur.toFixed(1)}s`, 2);
+      showProgress(
+        'Renderizando vídeo final... (mantenha esta aba aberta)',
+        `0,0s de ${totalDur.toFixed(1)}s`,
+        2
+      );
     } else {
       hideProgress();
     }
@@ -941,6 +1160,9 @@
     const fitMode = fitSelect.value || 'cover';
     let globalElapsed = 0;
     let hasPrevSnapshot = false;
+    let preloadedPromise = null;
+    let preloadedSlot = -1;
+    let preloadedClipUid = '';
 
     try {
       for (let i = 0; i < clipsToRun.length; i += 1) {
@@ -954,23 +1176,84 @@
         state.activePlayUid = clip.uid;
         highlightActiveClipRow();
 
+        let curVideoEl = null;
+
         if (clip.type === 'video') {
           const startSec = Math.max(0, Number(clip.trimStart) || 0);
-          await loadVideoIntoPlayer(cached.blobUrl, startSec);
-          if (videoGainNode) {
-            videoGainNode.gain.value = clip.muted ? 0 : state.origVolume;
+          let slotIdx = activeSlotIndex;
+
+          // If we already preloaded this clip onto the standby slot, switch instantaneously!
+          if (preloadedClipUid === clip.uid && preloadedSlot !== -1) {
+            slotIdx = preloadedSlot;
+            if (preloadedPromise) {
+              // Pause recorder during any remaining ms of preload so zero dead frames are recorded
+              const pausedRec =
+                record && activeRecorder && activeRecorder.state === 'recording';
+              if (pausedRec) {
+                try { activeRecorder.pause(); } catch { /* ignore */ }
+              }
+              await preloadedPromise.catch(() => {});
+              if (pausedRec) {
+                try { activeRecorder.resume(); } catch { /* ignore */ }
+              }
+            }
+          } else if (i > 0) {
+            const pausedRec =
+              record && activeRecorder && activeRecorder.state === 'recording';
+            if (pausedRec) {
+              try { activeRecorder.pause(); } catch { /* ignore */ }
+            }
+            await loadVideoIntoSlot(videoSlots[slotIdx], cached.blobUrl, startSec);
+            if (pausedRec) {
+              try { activeRecorder.resume(); } catch { /* ignore */ }
+            }
           }
-          playVideoEl.muted = false;
+
+          activeSlotIndex = slotIdx;
+          curVideoEl = videoSlots[slotIdx];
+          const otherSlot = 1 - slotIdx;
           try {
-            await playVideoEl.play();
+            videoSlots[otherSlot].pause();
+          } catch {
+            // ignore
+          }
+          if (videoGainNodes[otherSlot]) videoGainNodes[otherSlot].gain.value = 0;
+          if (videoGainNodes[slotIdx]) {
+            videoGainNodes[slotIdx].gain.value = clip.muted ? 0 : state.origVolume;
+          }
+          curVideoEl.muted = false;
+          try {
+            await curVideoEl.play();
           } catch {
             // fallback if autoplay policy complains
           }
         } else {
-          try {
-            playVideoEl.pause();
-          } catch {
-            // ignore
+          for (let s = 0; s < 2; s += 1) {
+            try {
+              videoSlots[s].pause();
+            } catch {
+              // ignore
+            }
+            if (videoGainNodes[s]) videoGainNodes[s].gain.value = 0;
+          }
+        }
+
+        // Background-preload the NEXT video clip into the standby video slot while this clip plays!
+        preloadedPromise = null;
+        preloadedSlot = -1;
+        preloadedClipUid = '';
+        const nextClip = clipsToRun[i + 1];
+        if (nextClip && nextClip.type === 'video') {
+          const nextCached = state.mediaCache.get(nextClip.id);
+          if (nextCached) {
+            const standby = 1 - activeSlotIndex;
+            preloadedSlot = standby;
+            preloadedClipUid = nextClip.uid;
+            preloadedPromise = loadVideoIntoSlot(
+              videoSlots[standby],
+              nextCached.blobUrl,
+              nextClip.trimStart
+            );
           }
         }
 
@@ -980,20 +1263,31 @@
 
         const clipStartPerf = performance.now();
         await new Promise((resolve) => {
-          function frame(now) {
+          let finished = false;
+          let fallbackTimer = null;
+
+          const finishClip = () => {
+            if (finished) return;
+            finished = true;
+            if (fallbackTimer) clearInterval(fallbackTimer);
+            prevCtx.drawImage(canvas, 0, 0, prevCanvas.width, prevCanvas.height);
+            hasPrevSnapshot = true;
+            resolve();
+          };
+
+          function paintFrame(now) {
+            if (finished) return;
             if (state.cancelRequested) {
-              resolve();
+              finishClip();
               return;
             }
             const localSec = (now - clipStartPerf) / 1000;
             const tGlobal = globalElapsed + Math.min(localSec, clipDur);
             const progress = Math.min(1, localSec / Math.max(0.01, clipDur));
 
-            // Clear canvas
             ctx.fillStyle = '#090d16';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            // Compute transition alpha
             let curAlpha = 1;
             let showPrevFade = false;
             if (transDur > 0 && localSec < transDur && i > 0) {
@@ -1020,11 +1314,11 @@
               ctx.drawImage(prevCanvas, 0, 0, canvas.width, canvas.height);
             }
 
-            if (clip.type === 'video') {
+            if (clip.type === 'video' && curVideoEl) {
               drawMediaFrame(
-                playVideoEl,
-                playVideoEl.videoWidth || cached.width || canvas.width,
-                playVideoEl.videoHeight || cached.height || canvas.height,
+                curVideoEl,
+                curVideoEl.videoWidth || cached.width || canvas.width,
+                curVideoEl.videoHeight || cached.height || canvas.height,
                 { fitMode, alpha: curAlpha }
               );
             } else {
@@ -1045,33 +1339,47 @@
             timecodeEl.textContent = `${formatSec(tGlobal)} / ${formatSec(totalDur)}`;
             if (record) {
               showProgress(
-                'Renderizando vídeo final...',
+                'Renderizando vídeo final... (mantenha esta aba aberta)',
                 `${tGlobal.toFixed(1)}s de ${totalDur.toFixed(1)}s • Take ${i + 1}/${clipsToRun.length}`,
                 (tGlobal / Math.max(0.1, totalDur)) * 100
               );
             }
 
-            if (localSec >= clipDur || (clip.type === 'video' && playVideoEl.ended)) {
-              // Capture final frame for crossfade into next clip
-              prevCtx.drawImage(canvas, 0, 0, prevCanvas.width, prevCanvas.height);
-              hasPrevSnapshot = true;
-              resolve();
+            if (
+              localSec >= clipDur ||
+              (clip.type === 'video' && curVideoEl && curVideoEl.ended && localSec > 0.25)
+            ) {
+              finishClip();
               return;
             }
-
-            requestAnimationFrame(frame);
           }
 
-          requestAnimationFrame(frame);
+          function rafLoop(now) {
+            if (finished) return;
+            paintFrame(now);
+            if (!finished) requestAnimationFrame(rafLoop);
+          }
+
+          // Backup timer keeps frames & timing advancing even if rAF is throttled
+          fallbackTimer = setInterval(() => {
+            if (!finished) paintFrame(performance.now());
+          }, 100);
+
+          requestAnimationFrame(rafLoop);
         });
 
         globalElapsed += clipDur;
       }
     } finally {
-      try {
-        playVideoEl.pause();
-      } catch {
-        // ignore
+      for (const v of videoSlots) {
+        try {
+          v.pause();
+        } catch {
+          // ignore
+        }
+      }
+      for (const g of videoGainNodes) {
+        if (g) g.gain.value = 0;
       }
       stopMusicPlayback();
     }
@@ -1819,6 +2127,7 @@
 
     timelineList.append(frag);
     updateTransportAndExport();
+    saveDraft();
   }
 
   function renderAll() {
@@ -1873,6 +2182,7 @@
 
       // Mostra todas as mídias (vídeos + fotos) juntas por padrão
       state.libraryTab = 'all';
+      restoreDraftForCurrentAlbum();
       renderAll();
       renderStillPreview();
     } catch (err) {
@@ -2062,23 +2372,33 @@
   aspectSelect.addEventListener('change', () => {
     updateCanvasDimensions();
     updateTransportAndExport();
+    saveDraft();
   });
-  qualitySelect.addEventListener('change', updateCanvasDimensions);
+  qualitySelect.addEventListener('change', () => {
+    updateCanvasDimensions();
+    saveDraft();
+  });
   fitSelect.addEventListener('change', () => {
     if (!state.playing) renderStillPreview();
+    saveDraft();
   });
+  transitionSelect.addEventListener('change', saveDraft);
 
   showTitleInput.addEventListener('change', () => {
     if (!state.playing) renderStillPreview();
+    saveDraft();
   });
   titleTextInput.addEventListener('input', () => {
     if (!state.playing) renderStillPreview();
+    saveDraft();
   });
   subtitleTextInput.addEventListener('input', () => {
     if (!state.playing) renderStillPreview();
+    saveDraft();
   });
   showWatermarkInput.addEventListener('change', () => {
     if (!state.playing) renderStillPreview();
+    saveDraft();
   });
 
   mediaTabsWrap.addEventListener('click', (e) => {
@@ -2169,7 +2489,10 @@
       state.origVolume = 0.15;
       origVolInput.value = '15';
       origVolVal.textContent = '15%';
-      if (videoGainNode) videoGainNode.gain.value = 0.15;
+      if (videoGainNodes[activeSlotIndex]) {
+        videoGainNodes[activeSlotIndex].gain.value = 0.15;
+      }
+      saveDraft();
 
       updateTransportAndExport();
       callbacks.showToast(`Música "${file.name}" carregada!`);
@@ -2203,7 +2526,10 @@
     const v = Number(origVolInput.value) || 0;
     state.origVolume = v / 100;
     origVolVal.textContent = `${v}%`;
-    if (videoGainNode) videoGainNode.gain.value = state.origVolume;
+    if (videoGainNodes[activeSlotIndex]) {
+      videoGainNodes[activeSlotIndex].gain.value = state.origVolume;
+    }
+    saveDraft();
   });
 
   musicOffsetInput.addEventListener('input', () => {
@@ -2229,6 +2555,13 @@
     stopPlayback();
     state.timeline = [];
     aiRationaleEl.classList.add('hidden');
+    if (state.activeFolderId) {
+      try {
+        localStorage.removeItem(DRAFT_KEY_PREFIX + state.activeFolderId);
+      } catch {
+        // ignore
+      }
+    }
     renderAll();
     renderStillPreview();
   });
