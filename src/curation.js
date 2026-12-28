@@ -295,6 +295,7 @@ export async function planVideoReelWithGemini({
   albumName = '',
   targetDurationSec = 35,
   aspectRatio = '9:16',
+  mediaMode = 'mixed',
   mediaItems = [],
 }) {
   if (!config.geminiApiKey) {
@@ -327,6 +328,17 @@ export async function planVideoReelWithGemini({
     return parts.join(' | ');
   });
 
+  const hasVideos = safeItems.some((i) => i.type === 'video');
+  const hasPhotos = safeItems.some((i) => i.type === 'photo');
+  const mixRule =
+    mediaMode === 'photos'
+      ? '2. Monte um Reels emocionante usando as FOTOS enviadas, variando enquadramentos e momentos da celebração.'
+      : mediaMode === 'videos'
+        ? '2. Monte o vídeo usando exclusivamente os melhores takes de VÍDEO disponíveis.'
+        : hasVideos && hasPhotos
+          ? '2. OBRIGATÓRIO MISTURAR VÍDEOS E FOTOS: inclua tanto os melhores takes de VÍDEO quanto pelo menos 3 a 6 das FOTOS mais bonitas/emocionantes, intercalando-os no roteiro para dar ritmo dinâmico de Reels!'
+          : '2. Selecione as melhores mídias disponíveis para contar a história do evento.';
+
   const prompt = `Você é um diretor de vídeo e editor de Reels profissional da PASCOM (Pastoral da Comunicação da Paróquia Santa Cruz Londrina).
 Monte um roteiro emocionante e dinâmico para um vídeo resumo do evento "${albumName || 'Evento da Paróquia'}" no formato ${aspectRatio}, com duração total aproximada de ${safeTarget} segundos.
 
@@ -335,9 +347,9 @@ DIRETRIZES DO ROTEIRO:
    - Abertura impactante (fachada, igreja iluminada, procissão ou momento acolhedor)
    - Desenvolvimento (liturgia, leituras, altar, coral, comunidade participando)
    - Clímax / Encerramento marcante (consagração, bênção, aplausos ou sorriso marcante)
-2. Priorize os takes de VÍDEO disponíveis, e intercale FOTOS bonitas quando enriquecerem a história ou cobrirem momentos importantes sem take de vídeo.
+${mixRule}
 3. Evite takes repetidos da mesma cena seguida ou miniaturas claramente borradas/escuras/acidentais.
-4. Defina "clipDurationSec" entre 2.0 e 5.5 segundos por clipe (nunca maior que a duracao_original se for vídeo) de modo que a soma total fique próxima de ${safeTarget} segundos.
+4. Defina "clipDurationSec" entre 2.0 e 5.0 segundos por clipe (2.0s–3.2s para fotos, 2.5s–5.0s para vídeos; nunca maior que a duracao_original se for vídeo) de modo que a soma total fique próxima de ${safeTarget} segundos.
 5. Sugira um "suggestedTitle" curto e bonito em português (máx. 40 chars) e "suggestedSubtitle" (máx. 55 chars, ex: "Paróquia Santa Cruz • Londrina").
 6. Escreva "rationale" (máx. 180 chars) resumindo a ideia do roteiro e "reason" (máx. 75 chars) explicando o papel de cada clipe na história.
 7. Retorne entre 5 e 16 clipes únicos (sem repetir IDs), usando EXATAMENTE os IDs da lista abaixo.

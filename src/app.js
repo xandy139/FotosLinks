@@ -877,22 +877,64 @@ async function handleApi(req, res, pathname, url) {
       : 320;
 
     const candidates = [
-      `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${sz}`,
       `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w${sz}`,
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${sz}`,
     ];
 
     try {
       let imgRes = null;
       for (const candidateUrl of candidates) {
-        const headers = { Accept: 'image/*' };
-        if (accessToken && candidateUrl.includes('drive.google.com')) {
-          headers.Authorization = `Bearer ${accessToken}`;
-        }
-        const r = await fetch(candidateUrl, { redirect: 'follow', headers });
+        const r = await fetch(candidateUrl, {
+          redirect: 'follow',
+          headers: { Accept: 'image/*' },
+        });
         const ct = (r.headers.get('content-type') || '').toLowerCase();
         if (r.ok && ct.startsWith('image/')) {
           imgRes = r;
           break;
+        }
+      }
+
+      // Fallback autenticado via Drive API v3 (para arquivos privados ou quando thumbnail público falhar)
+      if (!imgRes && accessToken) {
+        try {
+          const metaRes = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+              fileId
+            )}?fields=thumbnailLink,mimeType&supportsAllDrives=true`,
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+          );
+          if (metaRes.ok) {
+            const metaJson = await metaRes.json();
+            if (metaJson?.thumbnailLink) {
+              const sizedLink = String(metaJson.thumbnailLink).replace(
+                /=s\d+$/,
+                `=s${sz}`
+              );
+              const tRes = await fetch(sizedLink, {
+                redirect: 'follow',
+                headers: { Accept: 'image/*' },
+              });
+              const tCt = (tRes.headers.get('content-type') || '').toLowerCase();
+              if (tRes.ok && tCt.startsWith('image/')) {
+                imgRes = tRes;
+              }
+            }
+            if (!imgRes && String(metaJson?.mimeType || '').startsWith('image/')) {
+              const rawRes = await fetch(
+                `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+                  fileId
+                )}?alt=media&supportsAllDrives=true`,
+                { headers: { Authorization: `Bearer ${accessToken}` } }
+              );
+              const rCt = (rawRes.headers.get('content-type') || '').toLowerCase();
+              if (rawRes.ok && rCt.startsWith('image/')) {
+                imgRes = rawRes;
+              }
+            }
+          }
+        } catch {
+          // ignore fallback error
         }
       }
 
@@ -1106,6 +1148,9 @@ async function handleApi(req, res, pathname, url) {
     const aspectRatio = ['9:16', '4:5', '16:9'].includes(body.aspectRatio)
       ? body.aspectRatio
       : '9:16';
+    const mediaMode = ['mixed', 'videos', 'photos'].includes(body.mediaMode)
+      ? body.mediaMode
+      : 'mixed';
     const mediaItems = Array.isArray(body.mediaItems) ? body.mediaItems : [];
 
     if (mediaItems.length === 0) {
@@ -1119,6 +1164,7 @@ async function handleApi(req, res, pathname, url) {
         albumName,
         targetDurationSec,
         aspectRatio,
+        mediaMode,
         mediaItems,
       });
       return sendJson(res, 200, plan);

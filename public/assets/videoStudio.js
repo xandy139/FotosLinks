@@ -65,6 +65,7 @@
   const fitSelect = document.getElementById('vs-fit');
   const transitionSelect = document.getElementById('vs-transition');
 
+  const aiMediaModeSelect = document.getElementById('vs-ai-media-mode');
   const targetDurSelect = document.getElementById('vs-target-duration');
   const aiPlanBtn = document.getElementById('vs-ai-plan-btn');
   const addAllVideosBtn = document.getElementById('vs-add-all-videos-btn');
@@ -316,8 +317,17 @@
   function loadImageEl(url) {
     return new Promise((resolve, reject) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
+      if (!String(url || '').startsWith('blob:') && !String(url || '').startsWith('data:')) {
+        img.crossOrigin = 'anonymous';
+      }
+      img.onload = async () => {
+        try {
+          if (typeof img.decode === 'function') await img.decode();
+        } catch {
+          // ignore decode warning
+        }
+        resolve(img);
+      };
       img.onerror = () => reject(new Error('Falha ao carregar imagem.'));
       img.src = url;
     });
@@ -370,12 +380,31 @@
       const token = getGoogleToken();
       const headers = {};
       if (token) headers['X-Google-Token'] = token;
-      const res = await fetch(
+
+      let blob = null;
+      const thumbRes = await fetch(
         `/api/curation/thumb/${encodeURIComponent(clip.id)}?sz=1400`,
         { credentials: 'same-origin', headers }
       );
-      if (!res.ok) throw new Error(`Não foi possível carregar a foto "${clip.name}".`);
-      const blob = await res.blob();
+      if (thumbRes.ok) {
+        blob = await thumbRes.blob();
+      } else if (token) {
+        // Direct authenticated fallback from Google Drive API (CORS)
+        const directRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+            clip.id
+          )}?alt=media&supportsAllDrives=true`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (directRes.ok) {
+          blob = await directRes.blob();
+        }
+      }
+
+      if (!blob || blob.size === 0) {
+        throw new Error(`Não foi possível carregar a foto "${clip.name}".`);
+      }
+
       const blobUrl = URL.createObjectURL(blob);
       const imgEl = await loadImageEl(blobUrl);
       const entry = {
@@ -636,19 +665,47 @@
       drawMediaFrame(cached.imgEl, cached.width, cached.height, {
         fitMode: fitSelect.value,
       });
-    } else if (first.thumbUrl) {
-      const thumbImg = new Image();
-      thumbImg.onload = () => {
-        if (!state.playing && !state.exporting && state.timeline[0]?.id === first.id) {
-          ctx.fillStyle = '#090d16';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          drawMediaFrame(thumbImg, thumbImg.naturalWidth, thumbImg.naturalHeight, {
-            fitMode: fitSelect.value,
-          });
-          drawOverlays(0.8);
-        }
-      };
-      thumbImg.src = first.thumbUrl;
+    } else if (first.isLocal && first.type === 'photo' && first.localBlobUrl) {
+      loadImageEl(first.localBlobUrl)
+        .then((img) => {
+          if (!state.playing && !state.exporting && state.timeline[0]?.id === first.id) {
+            ctx.fillStyle = '#090d16';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            drawMediaFrame(img, img.naturalWidth, img.naturalHeight, {
+              fitMode: fitSelect.value,
+            });
+            drawOverlays(0.8);
+          }
+        })
+        .catch(() => {});
+    } else if (!first.isLocal && first.id) {
+      // IMPORTANT: always load via same-origin proxy so canvas is NEVER tainted!
+      const token = getGoogleToken();
+      const headers = {};
+      if (token) headers['X-Google-Token'] = token;
+      fetch(`/api/curation/thumb/${encodeURIComponent(first.id)}?sz=720`, {
+        credentials: 'same-origin',
+        headers,
+      })
+        .then((r) => (r.ok ? r.blob() : null))
+        .then((blob) => (blob ? URL.createObjectURL(blob) : null))
+        .then(async (objUrl) => {
+          if (!objUrl) return;
+          try {
+            const thumbImg = await loadImageEl(objUrl);
+            if (!state.playing && !state.exporting && state.timeline[0]?.id === first.id) {
+              ctx.fillStyle = '#090d16';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              drawMediaFrame(thumbImg, thumbImg.naturalWidth, thumbImg.naturalHeight, {
+                fitMode: fitSelect.value,
+              });
+              drawOverlays(0.8);
+            }
+          } finally {
+            URL.revokeObjectURL(objUrl);
+          }
+        })
+        .catch(() => {});
     }
     drawOverlays(0.8);
     timecodeEl.textContent = `00:00.0 / ${formatSec(getTotalDuration())}`;
@@ -1172,14 +1229,27 @@
       return;
     }
 
-    // Pick all videos (up to 16) + evenly spaced sample of photos (up to 8) = max 24 items
-    const videoCandidates = state.videos.slice(0, 16);
-    const maxPhotos = Math.max(4, 24 - videoCandidates.length);
-    const photoCandidates = [];
-    if (state.photos.length > 0 && maxPhotos > 0) {
+    const mediaMode = aiMediaModeSelect?.value || 'mixed';
+    let videoCandidates = [];
+    let photoCandidates = [];
+
+    if (mediaMode === 'videos') {
+      videoCandidates = state.videos.slice(0, 24);
+    } else if (mediaMode === 'photos') {
+      const maxPhotos = 24;
       const step = Math.max(1, Math.floor(state.photos.length / maxPhotos));
       for (let i = 0; i < state.photos.length && photoCandidates.length < maxPhotos; i += step) {
         photoCandidates.push(state.photos[i]);
+      }
+    } else {
+      // Mixed mode: balanced pool (up to 12 videos + up to 12 evenly spaced photos = 24 items)
+      videoCandidates = state.videos.slice(0, 12);
+      const maxPhotos = Math.min(12, 24 - videoCandidates.length);
+      if (state.photos.length > 0 && maxPhotos > 0) {
+        const step = Math.max(1, Math.floor(state.photos.length / maxPhotos));
+        for (let i = 0; i < state.photos.length && photoCandidates.length < maxPhotos; i += step) {
+          photoCandidates.push(state.photos[i]);
+        }
       }
     }
 
@@ -1238,6 +1308,7 @@
           albumName: state.activeFolderName,
           targetDurationSec: Number(targetDurSelect.value) || 35,
           aspectRatio: aspectSelect.value || '9:16',
+          mediaMode,
           mediaItems,
         }),
       });
