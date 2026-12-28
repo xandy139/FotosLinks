@@ -481,7 +481,7 @@
             <div class="field">
               <label for="vs-transition">Transição entre takes</label>
               <select id="vs-transition">
-                <option value="fade" selected>Fade suave (0,4s)</option>
+                <option value="fade" selected>Fade suave (0,55s)</option>
                 <option value="cut">Corte seco (dinâmico)</option>
                 <option value="black">Escurecer (Fade preto)</option>
               </select>
@@ -498,10 +498,12 @@
               </select>
               <label for="vs-target-duration" class="vs-inline-label">Duração:</label>
               <select id="vs-target-duration" class="vs-compact-select">
+                <option value="auto" selected>Dinâmica (natural, sem correr)</option>
                 <option value="25">~25s (curto)</option>
-                <option value="35" selected>~35s (Reels ideal)</option>
+                <option value="35">~35s (Reels padrão)</option>
                 <option value="50">~50s (completo)</option>
                 <option value="65">~65s (resumo longo)</option>
+                <option value="90">~90s (celebração completa)</option>
               </select>
               <button id="vs-ai-plan-btn" type="button" class="btn btn-primary btn-sm">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

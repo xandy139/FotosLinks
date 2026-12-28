@@ -1144,7 +1144,10 @@ async function handleApi(req, res, pathname, url) {
     }
 
     const albumName = String(body.albumName || '').slice(0, 120);
-    const targetDurationSec = Number(body.targetDurationSec) || 35;
+    const targetDurationSec =
+      body.targetDurationSec === 'auto' || !body.targetDurationSec
+        ? 'auto'
+        : Number(body.targetDurationSec) || 'auto';
     const aspectRatio = ['9:16', '4:5', '16:9'].includes(body.aspectRatio)
       ? body.aspectRatio
       : '9:16';

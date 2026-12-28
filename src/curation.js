@@ -293,7 +293,7 @@ const STORYBOARD_SCHEMA = {
 
 export async function planVideoReelWithGemini({
   albumName = '',
-  targetDurationSec = 35,
+  targetDurationSec = 'auto',
   aspectRatio = '9:16',
   mediaMode = 'mixed',
   mediaItems = [],
@@ -312,7 +312,14 @@ export async function planVideoReelWithGemini({
     );
   }
 
-  const safeTarget = Math.max(15, Math.min(120, Number(targetDurationSec) || 35));
+  const isDynamic =
+    targetDurationSec === 'auto' ||
+    targetDurationSec === '' ||
+    targetDurationSec === null ||
+    targetDurationSec === undefined;
+  const safeTarget = isDynamic
+    ? 0
+    : Math.max(15, Math.min(180, Number(targetDurationSec) || 45));
   const safeItems = mediaItems.slice(0, 24);
 
   const manifest = safeItems.map((item, idx) => {
@@ -339,17 +346,25 @@ export async function planVideoReelWithGemini({
           ? '2. OBRIGATÓRIO MISTURAR VÍDEOS E FOTOS: inclua tanto os melhores takes de VÍDEO quanto pelo menos 3 a 6 das FOTOS mais bonitas/emocionantes, intercalando-os no roteiro para dar ritmo dinâmico de Reels!'
           : '2. Selecione as melhores mídias disponíveis para contar a história do evento.';
 
+  const durationIntro = isDynamic
+    ? 'com DURAÇÃO DINÂMICA E NATURAL (sem correr — dê tempo confortável para cada cena respirar e emocionar, geralmente entre 45s e 110s conforme a quantidade de bons momentos)'
+    : `com duração total aproximada de ${safeTarget} segundos`;
+
+  const durationRule = isDynamic
+    ? '4. RITMO CALMO E NATURAL (SEM CORRER): defina "clipDurationSec" generoso — entre 4.5s e 10.0s para takes de VÍDEO (pode usar a duração inteira se o take for curto, nunca maior que duracao_original) e entre 3.2s e 4.8s para FOTOS, permitindo apreciar bem cada cena sem cortes apressados.'
+    : `4. Defina "clipDurationSec" entre 2.5 e 6.5 segundos por clipe (2.5s–3.8s para fotos, 3.0s–6.5s para vídeos; nunca maior que a duracao_original se for vídeo) de modo que a soma total fique próxima de ${safeTarget} segundos sem parecer apressado.`;
+
   const prompt = `Você é um diretor de vídeo e editor de Reels profissional da PASCOM (Pastoral da Comunicação da Paróquia Santa Cruz Londrina).
-Monte um roteiro emocionante e dinâmico para um vídeo resumo do evento "${albumName || 'Evento da Paróquia'}" no formato ${aspectRatio}, com duração total aproximada de ${safeTarget} segundos.
+Monte um roteiro emocionante e equilibrado para um vídeo resumo do evento "${albumName || 'Evento da Paróquia'}" no formato ${aspectRatio}, ${durationIntro}.
 
 DIRETRIZES DO ROTEIRO:
-1. Crie uma narrativa com ritmo profissional:
+1. Crie uma narrativa com ritmo profissional e contemplativo:
    - Abertura impactante (fachada, igreja iluminada, procissão ou momento acolhedor)
    - Desenvolvimento (liturgia, leituras, altar, coral, comunidade participando)
    - Clímax / Encerramento marcante (consagração, bênção, aplausos ou sorriso marcante)
 ${mixRule}
 3. Evite takes repetidos da mesma cena seguida ou miniaturas claramente borradas/escuras/acidentais.
-4. Defina "clipDurationSec" entre 2.0 e 5.0 segundos por clipe (2.0s–3.2s para fotos, 2.5s–5.0s para vídeos; nunca maior que a duracao_original se for vídeo) de modo que a soma total fique próxima de ${safeTarget} segundos.
+${durationRule}
 5. Sugira um "suggestedTitle" curto e bonito em português (máx. 40 chars) e "suggestedSubtitle" (máx. 55 chars, ex: "Paróquia Santa Cruz • Londrina").
 6. Escreva "rationale" (máx. 180 chars) resumindo a ideia do roteiro e "reason" (máx. 75 chars) explicando o papel de cada clipe na história.
 7. Retorne entre 5 e 16 clipes únicos (sem repetir IDs), usando EXATAMENTE os IDs da lista abaixo.
@@ -450,8 +465,16 @@ ${manifest.join('\n')}`;
     if (!id || !byId.has(id) || used.has(id)) continue;
     used.add(id);
     const meta = byId.get(id);
-    let dur = Number(c.clipDurationSec) || (meta.type === 'photo' ? 2.5 : 3.5);
-    dur = Math.max(1.5, Math.min(8, Math.round(dur * 10) / 10));
+    const maxClipDur = isDynamic ? 20 : 12;
+    const defaultDur = isDynamic
+      ? meta.type === 'photo'
+        ? 3.8
+        : 6.0
+      : meta.type === 'photo'
+        ? 3.0
+        : 4.0;
+    let dur = Number(c.clipDurationSec) || defaultDur;
+    dur = Math.max(1.5, Math.min(maxClipDur, Math.round(dur * 10) / 10));
     if (meta.type === 'video' && meta.durationSec > 0) {
       dur = Math.min(dur, Math.max(1.5, Math.round(meta.durationSec * 10) / 10));
     }

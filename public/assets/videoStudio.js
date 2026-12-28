@@ -235,10 +235,10 @@
 
   function getClipDuration(clip) {
     if (clip.type === 'photo') {
-      return Math.max(1, Math.min(12, Number(clip.trimEnd) || 2.5));
+      return Math.max(1, Math.min(15, Number(clip.trimEnd) || 3.5));
     }
     const start = Math.max(0, Number(clip.trimStart) || 0);
-    const end = Math.max(start + 0.5, Number(clip.trimEnd) || start + 3.5);
+    const end = Math.max(start + 0.5, Number(clip.trimEnd) || start + 5.5);
     return Math.round((end - start) * 10) / 10;
   }
 
@@ -920,7 +920,7 @@
     startMusicPlayback(totalDur);
 
     const transitionMode = transitionSelect.value || 'fade';
-    const transDur = transitionMode === 'cut' ? 0 : 0.42;
+    const transDur = transitionMode === 'cut' ? 0 : 0.55;
     const fitMode = fitSelect.value || 'cover';
     let globalElapsed = 0;
     let hasPrevSnapshot = false;
@@ -1302,11 +1302,15 @@
         80
       );
 
+      const rawTarget = targetDurSelect.value || 'auto';
+      const targetDurationSec =
+        rawTarget === 'auto' ? 'auto' : Number(rawTarget) || 'auto';
+
       const plan = await vsApi('/api/video/ai-storyboard', {
         method: 'POST',
         body: JSON.stringify({
           albumName: state.activeFolderName,
-          targetDurationSec: Number(targetDurSelect.value) || 35,
+          targetDurationSec,
           aspectRatio: aspectSelect.value || '9:16',
           mediaMode,
           mediaItems,
@@ -1315,11 +1319,16 @@
 
       const byId = new Map(candidates.map((c) => [c.id, c]));
       const nextTimeline = [];
+      const maxDur = targetDurationSec === 'auto' ? 20 : 12;
       for (const planned of plan.clips || []) {
         const src = byId.get(planned.id);
         if (!src) continue;
         const natDur = src.durationMs ? Math.round((src.durationMs / 1000) * 10) / 10 : 0;
-        const clipDur = Math.max(1.5, Math.min(8, Number(planned.clipDurationSec) || 3.2));
+        const fallbackDur = src.type === 'photo' ? 3.6 : 5.5;
+        const clipDur = Math.max(
+          1.5,
+          Math.min(maxDur, Number(planned.clipDurationSec) || fallbackDur)
+        );
         nextTimeline.push({
           uid: `clip-${uidCounter++}`,
           id: src.id,
@@ -1367,15 +1376,23 @@
 
   /* ==================== TIMELINE MUTATIONS ==================== */
   function addMediaToTimeline(item) {
+    const isDynamic = (targetDurSelect.value || 'auto') === 'auto';
     const natDur = item.durationMs
       ? Math.round((item.durationMs / 1000) * 10) / 10
       : item.naturalDuration || 0;
-    const defaultDur =
-      item.type === 'photo'
-        ? 2.5
-        : natDur > 0
-          ? Math.min(natDur, 4.0)
-          : 4.0;
+    let defaultDur;
+    if (item.type === 'photo') {
+      defaultDur = isDynamic ? 3.5 : 2.8;
+    } else if (natDur > 0) {
+      // No modo dinâmico, mantém takes curtos inteiros (até 10s) para não cortar no meio
+      defaultDur = isDynamic
+        ? natDur <= 10
+          ? natDur
+          : 7.5
+        : Math.min(natDur, 5.0);
+    } else {
+      defaultDur = isDynamic ? 6.0 : 4.5;
+    }
 
     state.timeline.push({
       uid: `clip-${uidCounter++}`,
@@ -1638,7 +1655,21 @@
           renderTimeline();
         });
 
-        controls.append(startWrap, endWrap, muteBtn);
+        controls.append(startWrap, endWrap);
+        if (clip.naturalDuration > 0) {
+          const fullBtn = document.createElement('button');
+          fullBtn.type = 'button';
+          fullBtn.className = 'btn btn-ghost btn-sm';
+          fullBtn.textContent = `Inteiro (${clip.naturalDuration.toFixed(1)}s)`;
+          fullBtn.title = 'Usar o take inteiro sem cortes';
+          fullBtn.addEventListener('click', () => {
+            clip.trimStart = 0;
+            clip.trimEnd = clip.naturalDuration;
+            renderTimeline();
+          });
+          controls.append(fullBtn);
+        }
+        controls.append(muteBtn);
       } else {
         const durWrap = document.createElement('label');
         durWrap.className = 'vs-trim-field';
@@ -1646,11 +1677,11 @@
         const durIn = document.createElement('input');
         durIn.type = 'number';
         durIn.min = '1';
-        durIn.max = '10';
+        durIn.max = '15';
         durIn.step = '0.5';
         durIn.value = String(clip.trimEnd);
         durIn.addEventListener('change', () => {
-          clip.trimEnd = Math.max(1, Math.min(10, Number(durIn.value) || 2.5));
+          clip.trimEnd = Math.max(1, Math.min(15, Number(durIn.value) || 3.5));
           renderTimeline();
         });
         durWrap.append(durIn);
