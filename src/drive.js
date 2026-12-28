@@ -3,15 +3,36 @@ import { normalizeSlug } from './validation.js';
 import { formatDriveFolderDisplay, parseExifDate } from './textFormat.js';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_ABOUT_URL = 'https://www.googleapis.com/drive/v3/about';
 const CACHE_TTL_MS = 60 * 1000; // 1 minuto em memória
 
 const cache = new Map();
 
+export function isHiddenFolderName(name) {
+  const clean = String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!clean) return false;
+  if (clean.startsWith('.') || clean.startsWith('_ocult')) return true;
+  return /(?:^|[\s\-–—_])ocultas?$/.test(clean);
+}
+
+export function buildHiddenFolderName(albumName) {
+  const clean = String(albumName || 'Álbum')
+    .trim()
+    .replace(/\s*[-–—]\s*ocultas?$/i, '')
+    .trim();
+  return `${clean || 'Álbum'} - Ocultas`;
+}
+
 export class DriveApiError extends Error {
-  constructor(message, statusCode = 502) {
+  constructor(message, statusCode = 502, code = '') {
     super(message);
     this.name = 'DriveApiError';
     this.statusCode = statusCode;
+    this.code = code;
   }
 }
 
@@ -62,22 +83,32 @@ export function clearDriveCache() {
   cache.clear();
 }
 
-async function driveFetch(pathOrQuery) {
-  if (!config.googleDriveApiKey) {
+async function driveFetch(pathOrQuery, { accessToken = '', method = 'GET', body = null } = {}) {
+  const token = String(accessToken || '').trim();
+  if (!token && !config.googleDriveApiKey) {
     throw new DriveApiError(
       'Chave da API do Google Drive não configurada. Adicione GOOGLE_DRIVE_API_KEY nas variáveis de ambiente.',
       503
     );
   }
 
-  const separator = pathOrQuery.includes('?') ? '&' : '?';
-  const url = `${DRIVE_API_BASE}${pathOrQuery}${separator}key=${encodeURIComponent(
-    config.googleDriveApiKey
-  )}`;
+  let url = `${DRIVE_API_BASE}${pathOrQuery}`;
+  const headers = { Accept: 'application/json' };
 
-  const res = await fetch(url, {
-    headers: { Accept: 'application/json' },
-  });
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  } else {
+    const separator = pathOrQuery.includes('?') ? '&' : '?';
+    url = `${url}${separator}key=${encodeURIComponent(config.googleDriveApiKey)}`;
+  }
+
+  const fetchOptions = { method, headers };
+  if (body !== null && body !== undefined) {
+    headers['Content-Type'] = 'application/json; charset=utf-8';
+    fetchOptions.body = JSON.stringify(body);
+  }
+
+  const res = await fetch(url, fetchOptions);
 
   if (!res.ok) {
     let details = '';
@@ -88,9 +119,16 @@ async function driveFetch(pathOrQuery) {
       // ignore
     }
 
+    if (res.status === 401 && token) {
+      throw new DriveApiError(
+        'A conexão com o Google Drive expirou. Clique em "Conectar Google Drive" novamente.',
+        401,
+        'GOOGLE_AUTH_EXPIRED'
+      );
+    }
     if (res.status === 404) {
       throw new DriveApiError(
-        'Pasta não encontrada ou sem permissão pública ("Qualquer pessoa com o link").',
+        'Pasta ou arquivo não encontrado no Google Drive (ou sem permissão de acesso).',
         404
       );
     }
@@ -98,7 +136,7 @@ async function driveFetch(pathOrQuery) {
       throw new DriveApiError(
         details
           ? `Acesso negado pela API do Google Drive: ${details}`
-          : 'Acesso negado pela API do Google Drive. Verifique se a Google Drive API está ativada e se a pasta está pública.',
+          : 'Acesso negado pela API do Google Drive. Verifique se a Google Drive API está ativada e se você tem permissão de edição na pasta.',
         403
       );
     }
@@ -108,6 +146,7 @@ async function driveFetch(pathOrQuery) {
     );
   }
 
+  if (res.status === 204) return {};
   return res.json();
 }
 
@@ -164,23 +203,25 @@ export async function getFolderCoverInfo(folderId) {
   try {
     let info = await fetchFirstPhoto(folderId);
 
-    // Fallback: if folder only has subfolders, grab cover + EXIF date from first subfolder
+    // Fallback: if folder only has subfolders, grab cover + EXIF date from first visible subfolder
     if (!info) {
       const subQ = `'${escapeDriveQuery(
         folderId
       )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
       const subParams = new URLSearchParams({
         q: subQ,
-        pageSize: '1',
+        pageSize: '20',
         orderBy: 'createdTime desc',
-        fields: 'files(id)',
+        fields: 'files(id,name)',
         supportsAllDrives: 'true',
         includeItemsFromAllDrives: 'true',
       });
       const subData = await driveFetch(`?${subParams.toString()}`);
-      const subId = subData.files?.[0]?.id;
-      if (subId) {
-        info = await fetchFirstPhoto(subId);
+      const visibleSub = (subData.files || []).find(
+        (f) => !isHiddenFolderName(f.name)
+      );
+      if (visibleSub?.id) {
+        info = await fetchFirstPhoto(visibleSub.id);
       }
     }
 
@@ -314,21 +355,24 @@ export async function listFolderPreviewPhotos(folderId, limit = 8) {
   try {
     let allPhotos = await fetchBatch(folderId);
 
-    // Se a pasta do evento tiver apenas subpastas, coleta fotos das primeiras subpastas
+    // Se a pasta do evento tiver apenas subpastas, coleta fotos das primeiras subpastas visíveis
     if (allPhotos.length === 0) {
       const subQ = `'${escapeDriveQuery(
         folderId
       )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
       const subParams = new URLSearchParams({
         q: subQ,
-        pageSize: '4',
+        pageSize: '20',
         orderBy: 'createdTime asc',
-        fields: 'files(id)',
+        fields: 'files(id,name)',
         supportsAllDrives: 'true',
         includeItemsFromAllDrives: 'true',
       });
       const subData = await driveFetch(`?${subParams.toString()}`);
-      const subIds = (subData.files || []).map((f) => f.id);
+      const subIds = (subData.files || [])
+        .filter((f) => !isHiddenFolderName(f.name))
+        .slice(0, 4)
+        .map((f) => f.id);
       const batches = await runWithConcurrency(subIds, 4, fetchBatch);
       allPhotos = batches.flat();
     }
@@ -354,27 +398,36 @@ export function buildPhotosFromIds(photoIds) {
     }));
 }
 
-export async function getFolderMetadata(folderId) {
-  const cacheKey = `meta:${folderId}`;
-  const cached = getCached(cacheKey);
-  if (cached) return cached;
+export async function getFolderMetadata(folderId, { accessToken = '' } = {}) {
+  const cacheKey = accessToken ? '' : `meta:${folderId}`;
+  if (cacheKey) {
+    const cached = getCached(cacheKey);
+    if (cached) return cached;
+  }
 
   const params = new URLSearchParams({
     fields: 'id,name,description,createdTime,modifiedTime',
     supportsAllDrives: 'true',
   });
-  const data = await driveFetch(`/${encodeURIComponent(folderId)}?${params.toString()}`);
-  return setCached(cacheKey, {
+  const data = await driveFetch(
+    `/${encodeURIComponent(folderId)}?${params.toString()}`,
+    { accessToken }
+  );
+  const result = {
     id: String(data.id),
     name: String(data.name || 'Álbum de Fotos'),
     description: String(data.description || ''),
     createdTime: String(data.createdTime || ''),
     modifiedTime: String(data.modifiedTime || ''),
-  });
+  };
+  return cacheKey ? setCached(cacheKey, result) : result;
 }
 
-export async function listSubfoldersWithCovers(rootFolderId) {
-  const cacheKey = `subfolders:${rootFolderId}`;
+export async function listSubfoldersWithCovers(
+  rootFolderId,
+  { includeHidden = false } = {}
+) {
+  const cacheKey = `subfolders:${rootFolderId}:${includeHidden ? 'all' : 'vis'}`;
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
@@ -391,7 +444,9 @@ export async function listSubfoldersWithCovers(rootFolderId) {
   });
 
   const data = await driveFetch(`?${params.toString()}`);
-  const rawFolders = data.files || [];
+  const rawFolders = (data.files || []).filter(
+    (folder) => includeHidden || !isHiddenFolderName(folder.name)
+  );
 
   const withCovers = await runWithConcurrency(rawFolders, 6, async (folder) => {
     const coverInfo = await getFolderCoverInfo(folder.id);
@@ -506,4 +561,204 @@ export async function listFolderContents(
   };
 
   return setCached(cacheKey, result);
+}
+
+export async function listRawSubfolders(folderId, { accessToken = '' } = {}) {
+  const q = `'${escapeDriveQuery(
+    folderId
+  )}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const params = new URLSearchParams({
+    q,
+    pageSize: '100',
+    orderBy: 'name asc',
+    fields: 'files(id,name,createdTime)',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+  const data = await driveFetch(`?${params.toString()}`, { accessToken });
+  return (data.files || []).map((f) => ({
+    id: String(f.id),
+    name: String(f.name || ''),
+    createdTime: String(f.createdTime || ''),
+    isHidden: isHiddenFolderName(f.name),
+  }));
+}
+
+export async function listAllFolderPhotos(
+  folderId,
+  { accessToken = '', maxPhotos = 1500 } = {}
+) {
+  const photos = [];
+  let pageToken = '';
+  const q = `'${escapeDriveQuery(
+    folderId
+  )}' in parents and mimeType contains 'image/' and trashed = false`;
+
+  do {
+    const remaining = maxPhotos - photos.length;
+    if (remaining <= 0) break;
+    const pageSize = Math.min(100, remaining);
+    const params = new URLSearchParams({
+      q,
+      pageSize: String(pageSize),
+      orderBy: 'name asc',
+      fields:
+        'nextPageToken,files(id,name,mimeType,size,createdTime,imageMediaMetadata(width,height,time),webContentLink)',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+
+    const data = await driveFetch(`?${params.toString()}`, { accessToken });
+    for (const file of data.files || []) {
+      photos.push({
+        id: String(file.id),
+        name: String(file.name || 'Foto'),
+        mimeType: String(file.mimeType || 'image/jpeg'),
+        size: Number(file.size) || 0,
+        width: Number(file.imageMediaMetadata?.width) || 0,
+        height: Number(file.imageMediaMetadata?.height) || 0,
+        captureTime: String(
+          file.imageMediaMetadata?.time || file.createdTime || ''
+        ),
+        createdTime: String(file.createdTime || ''),
+        thumbUrl: buildThumbUrl(file.id, 480),
+        fullUrl: buildThumbUrl(file.id, 1800),
+        downloadUrl: file.webContentLink || buildDownloadUrl(file.id),
+        viewUrl: buildDriveFileViewUrl(file.id),
+      });
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken && photos.length < maxPhotos);
+
+  // Ordena cronologicamente (EXIF time / createdTime / name) para agrupar sequências corretamente
+  photos.sort((a, b) => {
+    const ta = a.captureTime || a.name;
+    const tb = b.captureTime || b.name;
+    const cmp = String(ta).localeCompare(String(tb));
+    return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
+  });
+
+  return photos;
+}
+
+export async function getDriveUserInfo(accessToken) {
+  const token = String(accessToken || '').trim();
+  if (!token) {
+    throw new DriveApiError('Token do Google Drive não informado.', 401);
+  }
+  const url = `${DRIVE_ABOUT_URL}?fields=user(displayName,emailAddress)`;
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    },
+  });
+  if (!res.ok) {
+    throw new DriveApiError(
+      'Sessão do Google Drive inválida ou expirada. Conecte novamente.',
+      401,
+      'GOOGLE_AUTH_EXPIRED'
+    );
+  }
+  const data = await res.json();
+  return {
+    displayName: String(data?.user?.displayName || ''),
+    emailAddress: String(data?.user?.emailAddress || ''),
+  };
+}
+
+export async function findOrCreateHiddenFolder(
+  albumFolderId,
+  albumName,
+  accessToken
+) {
+  const token = String(accessToken || '').trim();
+  if (!token) {
+    throw new DriveApiError(
+      'Conecte sua conta do Google Drive no painel para criar a pasta de ocultas.',
+      401
+    );
+  }
+
+  const targetName = buildHiddenFolderName(albumName);
+  const subfolders = await listRawSubfolders(albumFolderId, {
+    accessToken: token,
+  });
+
+  // Prioriza pasta com o nome exato "<Album> - Ocultas", ou qualquer subpasta oculta existente
+  const normalizedTarget = targetName.toLowerCase();
+  const exact = subfolders.find(
+    (f) => f.name.trim().toLowerCase() === normalizedTarget
+  );
+  if (exact) {
+    return { id: exact.id, name: exact.name, created: false };
+  }
+
+  const anyHidden = subfolders.find((f) => f.isHidden);
+  if (anyHidden) {
+    return { id: anyHidden.id, name: anyHidden.name, created: false };
+  }
+
+  const params = new URLSearchParams({
+    supportsAllDrives: 'true',
+    fields: 'id,name',
+  });
+  const created = await driveFetch(`?${params.toString()}`, {
+    accessToken: token,
+    method: 'POST',
+    body: {
+      name: targetName,
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: [albumFolderId],
+    },
+  });
+
+  clearDriveCache();
+  return {
+    id: String(created.id),
+    name: String(created.name || targetName),
+    created: true,
+  };
+}
+
+export async function moveDriveFiles(
+  fileIds,
+  { fromFolderId, toFolderId, accessToken }
+) {
+  const token = String(accessToken || '').trim();
+  if (!token) {
+    throw new DriveApiError(
+      'Conecte sua conta do Google Drive para mover as fotos.',
+      401
+    );
+  }
+
+  const movedIds = [];
+  const failed = [];
+
+  await runWithConcurrency(fileIds, 5, async (fileId) => {
+    try {
+      const params = new URLSearchParams({
+        addParents: toFolderId,
+        removeParents: fromFolderId,
+        supportsAllDrives: 'true',
+        fields: 'id,parents',
+      });
+      await driveFetch(`/${encodeURIComponent(fileId)}?${params.toString()}`, {
+        accessToken: token,
+        method: 'PATCH',
+        body: {},
+      });
+      movedIds.push(fileId);
+    } catch (err) {
+      failed.push({
+        id: fileId,
+        error: err?.message || 'Erro ao mover arquivo.',
+      });
+    }
+  });
+
+  clearDriveCache();
+  return { movedIds, failed };
 }

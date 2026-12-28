@@ -59,6 +59,9 @@ export const config = {
   blobPath: (process.env.BLOB_PATH || 'drive-links/links.json').trim(),
   blobAccess: rawBlobAccess === 'public' ? 'public' : 'private',
   googleDriveApiKey: (process.env.GOOGLE_DRIVE_API_KEY || '').trim(),
+  googleOAuthClientId: (process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
   defaultRootFolderUrl: (process.env.DRIVE_ROOT_FOLDER_URL || '').trim(),
   publicDir: path.join(ROOT_DIR, 'public'),
 };

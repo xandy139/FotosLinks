@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = () => ({
   siteName: 'Fotos Paróquia Santa Cruz Londrina',
   siteSubtitle: 'Pascom • Galeria Oficial de Eventos',
   rootFolderUrl: config.defaultRootFolderUrl || '',
+  googleOAuthClientId: '',
   carousel: DEFAULT_CAROUSEL(),
 });
 
@@ -91,6 +92,9 @@ function normalizeStore(raw) {
         : defaults.siteSubtitle,
     rootFolderUrl: String(
       rawSettings.rootFolderUrl || defaults.rootFolderUrl || ''
+    ).trim(),
+    googleOAuthClientId: String(
+      rawSettings.googleOAuthClientId || ''
     ).trim(),
     carousel,
   };
@@ -284,6 +288,8 @@ export async function updateSettings(changes) {
     siteName: changes.siteName ?? store.settings.siteName,
     siteSubtitle: changes.siteSubtitle ?? store.settings.siteSubtitle,
     rootFolderUrl: changes.rootFolderUrl ?? store.settings.rootFolderUrl,
+    googleOAuthClientId:
+      changes.googleOAuthClientId ?? store.settings.googleOAuthClientId ?? '',
     carousel: nextCarousel,
   };
   await writeStore(store);

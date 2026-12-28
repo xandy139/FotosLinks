@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Fotos Paróquia Santa Cruz Londrina — Painel Administrativo</title>
   <link rel="stylesheet" href="/assets/styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <!-- Tela de Login -->
@@ -175,6 +176,238 @@
         </div>
         <p id="subfolders-error" class="alert alert-error hidden" role="alert"></p>
         <div id="subfolders-list" class="links-list"></div>
+      </section>
+
+      <!-- Curadoria Inteligente de Fotos -->
+      <section id="curation-card" class="card curation-card hidden">
+        <div class="curation-header">
+          <div>
+            <div class="curation-title-row">
+              <h2>Curadoria Inteligente de Fotos</h2>
+              <span id="curation-gemini-pill" class="curation-engine-pill">Análise Visual</span>
+            </div>
+            <p class="curation-subtitle">
+              Analise as fotos de um evento para escolher as melhores e mover fotos borradas, escuras ou repetidas para a pasta <strong>&ldquo;Nome do Evento - Ocultas&rdquo;</strong> (invisível no site).
+            </p>
+          </div>
+
+          <div class="curation-auth-box">
+            <div id="curation-google-status" class="google-status-pill hidden">
+              <span class="google-dot"></span>
+              <span id="curation-google-email">Google Drive conectado</span>
+              <button id="curation-google-disconnect" type="button" class="link-inline-btn">Sair</button>
+            </div>
+            <div class="curation-auth-actions">
+              <button id="curation-google-connect" type="button" class="btn btn-google btn-sm">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+                  <path fill="#FBBC05" d="M5.27 14.29A7.22 7.22 0 0 1 4.88 12c0-.79.14-1.56.39-2.29V6.62H1.29A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/>
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                </svg>
+                <span>Conectar Google Drive</span>
+              </button>
+              <button id="curation-oauth-setup-toggle" type="button" class="btn btn-ghost btn-sm" title="Configurar Client ID OAuth do Google">
+                Configurar OAuth
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Painel de configuração rápida do OAuth Client ID -->
+        <div id="curation-oauth-panel" class="curation-setup-panel hidden">
+          <div class="curation-setup-grid">
+            <div>
+              <h4>Como ativar o botão &ldquo;Conectar Google Drive&rdquo; (OAuth 2.0)</h4>
+              <ol class="setup-steps">
+                <li>No <strong>Google Cloud Console</strong> (o mesmo projeto da sua API Key), abra <strong>APIs e Serviços &rarr; Credenciais &rarr; Criar credenciais &rarr; ID do cliente OAuth</strong> (tipo <em>Aplicativo da Web</em>).</li>
+                <li>Em <strong>Origens JavaScript autorizadas</strong>, adicione exatamente: <code id="curation-origin-code"></code></li>
+                <li>Copie o <strong>ID do cliente</strong> (termina com <code>.apps.googleusercontent.com</code>) e cole abaixo (ou defina <code>GOOGLE_OAUTH_CLIENT_ID</code> na Vercel).</li>
+              </ol>
+            </div>
+            <form id="curation-oauth-form" class="form-stack">
+              <div class="field">
+                <label for="curation-oauth-client-id">Google OAuth Client ID</label>
+                <input
+                  id="curation-oauth-client-id"
+                  type="text"
+                  placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                  autocomplete="off"
+                />
+                <p id="curation-oauth-env-note" class="field-hint hidden">Definido pela variável de ambiente <code>GOOGLE_OAUTH_CLIENT_ID</code>.</p>
+              </div>
+              <div class="form-actions">
+                <button id="curation-oauth-save" type="submit" class="btn btn-primary btn-sm">Salvar Client ID</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Controles do Estúdio de Curadoria -->
+        <div class="curation-controls">
+          <div class="curation-controls-grid">
+            <div class="field">
+              <label for="curation-album">Evento / Pasta</label>
+              <select id="curation-album"></select>
+            </div>
+
+            <div id="curation-subfolder-wrap" class="field hidden">
+              <label for="curation-subfolder">Subpasta do evento</label>
+              <select id="curation-subfolder"></select>
+            </div>
+
+            <div class="field">
+              <label for="curation-engine">Motor de análise</label>
+              <select id="curation-engine">
+                <option value="hybrid">Visual + Gemini IA (Mais preciso)</option>
+                <option value="local">Somente Análise Visual (Rápido / Grátis)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="curation-sensitivity">Critério de seleção</label>
+              <select id="curation-sensitivity">
+                <option value="conservative" selected>Conservador (protege fotos únicas)</option>
+                <option value="balanced">Equilibrado (ideal p/ eventos grandes)</option>
+                <option value="strict">Rigoroso (só a melhor de cada cena)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="curation-cta-row">
+            <div class="curation-cta-left">
+              <button id="curation-analyze-btn" type="button" class="btn btn-primary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+                  <path d="M5 19l.9 2.1L8 22l-2.1.9L5 25l-.9-2.1L2 22l2.1-.9L5 19z" transform="translate(0 -3)"/>
+                </svg>
+                <span>Analisar fotos</span>
+              </button>
+              <button id="curation-refine-ai-btn" type="button" class="btn btn-secondary hidden">
+                Refinar com Gemini IA
+              </button>
+              <button id="curation-reload-btn" type="button" class="btn btn-ghost btn-sm">
+                Recarregar pasta
+              </button>
+            </div>
+            <div id="curation-dest-badge" class="curation-dest-badge hidden">
+              Pasta de ocultas: <strong id="curation-dest-name"></strong>
+            </div>
+          </div>
+        </div>
+
+        <p id="curation-gemini-hint" class="alert alert-info hidden"></p>
+        <p id="curation-error" class="alert alert-error hidden" role="alert"></p>
+
+        <!-- Barra de progresso em tempo real -->
+        <div id="curation-progress" class="curation-progress hidden">
+          <div class="curation-progress-top">
+            <div>
+              <strong id="curation-progress-title">Analisando fotos...</strong>
+              <span id="curation-progress-detail" class="curation-progress-detail"></span>
+            </div>
+            <button id="curation-cancel-btn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+          </div>
+          <div class="curation-progress-track">
+            <div id="curation-progress-fill" class="curation-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- KPIs de resumo -->
+        <div id="curation-stats" class="curation-stats hidden">
+          <div class="stat-tile">
+            <span class="stat-label">Fotos no álbum</span>
+            <strong id="stat-total" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile stat-keep">
+            <span class="stat-label">Manter no site</span>
+            <strong id="stat-keep" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile stat-hide">
+            <span class="stat-label">Mover p/ Ocultas</span>
+            <strong id="stat-hide" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile stat-groups">
+            <span class="stat-label">Sequências repetidas</span>
+            <strong id="stat-groups" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile stat-archived">
+            <span class="stat-label">Já em &ldquo;- Ocultas&rdquo;</span>
+            <strong id="stat-hidden-folder" class="stat-value">0</strong>
+          </div>
+        </div>
+
+        <!-- Abas e ações rápidas -->
+        <div id="curation-workspace" class="curation-workspace hidden">
+          <div class="curation-toolbar">
+            <div class="curation-tabs" role="tablist">
+              <button type="button" class="curation-tab is-active" data-tab="all">
+                Todas <span id="tab-count-all" class="tab-count">0</span>
+              </button>
+              <button type="button" class="curation-tab" data-tab="hide">
+                Para Ocultar <span id="tab-count-hide" class="tab-count">0</span>
+              </button>
+              <button type="button" class="curation-tab" data-tab="keep">
+                Aprovadas <span id="tab-count-keep" class="tab-count">0</span>
+              </button>
+              <button type="button" class="curation-tab" data-tab="groups">
+                Repetidas <span id="tab-count-groups" class="tab-count">0</span>
+              </button>
+              <button type="button" class="curation-tab" data-tab="archived">
+                Pasta Ocultas <span id="tab-count-archived" class="tab-count">0</span>
+              </button>
+            </div>
+
+            <div id="curation-bulk-main" class="curation-bulk-actions">
+              <button id="curation-apply-suggestions" type="button" class="btn btn-ghost btn-sm" title="Reaplicar as sugestões originais da análise">
+                Usar sugestões
+              </button>
+              <button id="curation-mark-bad" type="button" class="btn btn-ghost btn-sm">
+                Só ruins
+              </button>
+              <button id="curation-mark-dups" type="button" class="btn btn-ghost btn-sm">
+                Só repetidas
+              </button>
+              <button id="curation-clear-marks" type="button" class="btn btn-ghost btn-sm">
+                Desmarcar todas
+              </button>
+            </div>
+
+            <div id="curation-bulk-archived" class="curation-bulk-actions hidden">
+              <button id="curation-archived-select-all" type="button" class="btn btn-ghost btn-sm">
+                Selecionar todas
+              </button>
+              <button id="curation-archived-clear" type="button" class="btn btn-ghost btn-sm">
+                Limpar seleção
+              </button>
+            </div>
+          </div>
+
+          <div id="curation-empty" class="empty-state hidden">
+            <p id="curation-empty-title" class="empty-title">Nenhuma foto nesta visualização</p>
+            <p id="curation-empty-sub" class="empty-sub"></p>
+          </div>
+
+          <!-- Grade de fotos ou grupos de repetidas -->
+          <div id="curation-grid" class="curation-grid"></div>
+          <div id="curation-groups-view" class="curation-groups-view hidden"></div>
+
+          <!-- Barra de ação fixa na base do estúdio -->
+          <div id="curation-action-bar" class="curation-action-bar">
+            <div class="curation-action-summary">
+              <strong id="curation-action-headline">Clique nas fotos para alternar entre Manter e Ocultar</strong>
+              <span id="curation-action-sub" class="curation-action-sub">Nenhuma foto é excluída — elas apenas são movidas para a subpasta oculta.</span>
+            </div>
+            <div class="curation-action-buttons">
+              <button id="curation-move-btn" type="button" class="btn btn-danger" disabled>
+                Mover fotos para &ldquo;- Ocultas&rdquo;
+              </button>
+              <button id="curation-restore-btn" type="button" class="btn btn-primary hidden" disabled>
+                Restaurar selecionadas para o álbum
+              </button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Formulário de link personalizado -->
@@ -397,9 +630,63 @@
     </div>
   </div>
 
+  <!-- Modal de Inspeção em Alta Resolução (Curadoria) -->
+  <div id="curator-lightbox" class="modal-backdrop curator-lightbox hidden" role="dialog" aria-modal="true" aria-label="Visualizar foto">
+    <div class="curator-lb-card">
+      <div class="curator-lb-top">
+        <div class="curator-lb-meta">
+          <strong id="curator-lb-name">foto.jpg</strong>
+          <span id="curator-lb-sub" class="curator-lb-sub"></span>
+        </div>
+        <div class="curator-lb-top-actions">
+          <span id="curator-lb-score" class="curator-score-pill hidden"></span>
+          <a id="curator-lb-drive" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Abrir no Drive ↗</a>
+          <button id="curator-lb-close" type="button" class="icon-btn" aria-label="Fechar">&times;</button>
+        </div>
+      </div>
+
+      <div class="curator-lb-stage">
+        <button id="curator-lb-prev" type="button" class="curator-lb-nav curator-lb-prev" aria-label="Foto anterior">&#8249;</button>
+        <img id="curator-lb-img" alt="" />
+        <button id="curator-lb-next" type="button" class="curator-lb-nav curator-lb-next" aria-label="Próxima foto">&#8250;</button>
+      </div>
+
+      <div class="curator-lb-footer">
+        <div class="curator-lb-info">
+          <div id="curator-lb-badges" class="curator-lb-badges"></div>
+          <p id="curator-lb-reason" class="curator-lb-reason"></p>
+        </div>
+        <div class="curator-lb-controls">
+          <span class="curator-lb-shortcut">Atalhos: ← → navegar • H alternar</span>
+          <button id="curator-lb-toggle" type="button" class="btn btn-primary">Marcar para ocultar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Confirmação de Movimentação no Google Drive -->
+  <div id="curator-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="curator-confirm-title">
+    <div class="modal-card curator-confirm-card">
+      <div class="modal-header">
+        <h3 id="curator-confirm-title">Confirmar movimentação no Google Drive</h3>
+        <button id="curator-confirm-close" type="button" class="icon-btn" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="form-stack">
+        <p id="curator-confirm-text" class="curator-confirm-text"></p>
+        <div id="curator-confirm-thumbs" class="curator-confirm-thumbs"></div>
+        <p id="curator-confirm-note" class="alert alert-info"></p>
+        <div class="modal-actions">
+          <button id="curator-confirm-cancel" type="button" class="btn btn-ghost">Cancelar</button>
+          <button id="curator-confirm-submit" type="button" class="btn btn-danger">Confirmar e mover</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast de feedback -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="/assets/curator.js"></script>
   <script src="/assets/app.js"></script>
 </body>
 </html>

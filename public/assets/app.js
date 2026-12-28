@@ -347,10 +347,12 @@
   function populateCarouselAlbumSelect() {
     if (!state.hasDriveApiKey) {
       carouselCard.classList.add('hidden');
+      window.PhotoCurator?.setAlbums([], false);
       return;
     }
 
     const albums = getAvailableAlbumsForCarousel();
+    window.PhotoCurator?.setAlbums(albums, state.hasDriveApiKey);
     if (albums.length === 0) {
       carouselCard.classList.add('hidden');
       return;
@@ -602,6 +604,15 @@
       editMetaBtn.textContent = 'Editar nome/data';
       editMetaBtn.addEventListener('click', () => openFolderModal(sf));
       actions.append(editMetaBtn);
+
+      const curateBtn = document.createElement('button');
+      curateBtn.type = 'button';
+      curateBtn.className = 'btn btn-secondary btn-sm';
+      curateBtn.textContent = 'Curadoria';
+      curateBtn.addEventListener('click', () => {
+        window.PhotoCurator?.openAlbum(sf.folderId);
+      });
+      actions.append(curateBtn);
 
       if (!sf.customSlug) {
         const customBtn = document.createElement('button');
@@ -886,6 +897,11 @@
       state.storage = data.storage || '';
       state.hasDriveApiKey = Boolean(data.hasDriveApiKey);
       showApp();
+      await window.PhotoCurator?.init({
+        showToast,
+        onSessionExpired: showLogin,
+        onDriveChanged: () => loadSubfolders(true),
+      });
       await Promise.all([loadSettings(), loadLinks()]);
       await loadSubfolders();
     } catch (err) {
@@ -901,6 +917,7 @@
     } catch {
       // ignore
     }
+    window.PhotoCurator?.onLogout();
     showLogin();
   });
 
@@ -1137,6 +1154,11 @@
       state.storage = me.storage || '';
       state.hasDriveApiKey = Boolean(me.hasDriveApiKey);
       showApp();
+      await window.PhotoCurator?.init({
+        showToast,
+        onSessionExpired: showLogin,
+        onDriveChanged: () => loadSubfolders(true),
+      });
       await Promise.all([loadSettings(), loadLinks()]);
       await loadSubfolders();
     } catch {

@@ -18,18 +18,30 @@ import {
 } from './store.js';
 import {
   hasDriveApiKey,
+  isHiddenFolderName,
+  buildHiddenFolderName,
   listSubfoldersWithCovers,
+  listRawSubfolders,
+  listAllFolderPhotos,
   listFolderContents,
   listFolderPreviewPhotos,
   buildPhotosFromIds,
   getFolderMetadata,
   getFolderCoverId,
   getFolderCoverInfo,
+  getDriveUserInfo,
+  findOrCreateHiddenFolder,
+  moveDriveFiles,
   buildThumbUrl,
   buildDriveFolderUrl,
   clearDriveCache,
   DriveApiError,
 } from './drive.js';
+import {
+  hasGeminiApiKey,
+  analyzePhotosWithGemini,
+  CurationApiError,
+} from './curation.js';
 import { formatDriveFolderDisplay } from './textFormat.js';
 import { renderGalleryHtml } from './galleryPage.js';
 import {
@@ -54,6 +66,7 @@ import {
 } from './validation.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_CURATION_BODY_BYTES = 4 * 1024 * 1024;
 
 const STATIC_FILES = {
   '/admin': { file: 'admin/index.html', type: 'text/html; charset=utf-8' },
@@ -64,6 +77,10 @@ const STATIC_FILES = {
   },
   '/assets/app.js': {
     file: 'assets/app.js',
+    type: 'application/javascript; charset=utf-8',
+  },
+  '/assets/curator.js': {
+    file: 'assets/curator.js',
     type: 'application/javascript; charset=utf-8',
   },
   '/assets/gallery.css': {
@@ -179,7 +196,7 @@ function sendNotFoundPage(res, slug) {
   sendHtml(res, 404, html, { 'Cache-Control': 'no-store' });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   if (req.body !== undefined) {
     if (typeof req.body === 'string') {
       return Promise.resolve(req.body ? JSON.parse(req.body) : {});
@@ -199,7 +216,7 @@ function readJsonBody(req) {
 
     req.on('data', (chunk) => {
       totalBytes += chunk.length;
-      if (totalBytes > MAX_BODY_BYTES) {
+      if (totalBytes > maxBytes) {
         reject(new Error('PAYLOAD_TOO_LARGE'));
         req.destroy();
         return;
@@ -248,10 +265,21 @@ function handleKnownError(res, err, fallbackMessage) {
     return sendJson(res, 503, { error: err.message });
   }
   if (err instanceof DriveApiError) {
+    return sendJson(res, err.statusCode || 502, {
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
+  }
+  if (err instanceof CurationApiError) {
     return sendJson(res, err.statusCode || 502, { error: err.message });
   }
   console.error(fallbackMessage, err);
   return sendJson(res, 500, { error: fallbackMessage });
+}
+
+function getGoogleTokenHeader(req) {
+  const raw = req.headers['x-google-token'];
+  return typeof raw === 'string' ? raw.trim() : '';
 }
 
 async function resolveRootSubfolderBySlug(store, slug) {
@@ -571,6 +599,9 @@ async function handleGalleryApi(req, res, pathname, url) {
         })),
         listFolderContents(folderId, { pageToken }),
       ]);
+      if (isHiddenFolderName(meta.name)) {
+        return sendJson(res, 404, { error: 'Álbum não encontrado.' });
+      }
       const metaOverride = store.folderMeta[folderId] || {};
       const formatted = formatDriveFolderDisplay(meta.name, meta.createdTime);
 
@@ -719,6 +750,14 @@ async function handleApi(req, res, pathname, url) {
       }
     }
 
+    if (body.googleOAuthClientId !== undefined) {
+      const rawClientId = String(body.googleOAuthClientId || '').trim();
+      if (rawClientId && rawClientId.length > 200) {
+        return sendJson(res, 400, { error: 'Client ID OAuth inválido.' });
+      }
+      changes.googleOAuthClientId = rawClientId;
+    }
+
     if (body.carousel !== undefined && body.carousel && typeof body.carousel === 'object') {
       const mode = body.carousel.mode === 'manual' ? 'manual' : 'auto';
       const albumFolderId = String(body.carousel.albumFolderId || '').trim();
@@ -738,6 +777,269 @@ async function handleApi(req, res, pathname, url) {
       return sendJson(res, 200, { settings });
     } catch (err) {
       return handleKnownError(res, err, 'Erro ao salvar configurações.');
+    }
+  }
+
+  if (method === 'GET' && pathname === '/api/curation/config') {
+    try {
+      const settings = await getSettings();
+      const effectiveClientId =
+        config.googleOAuthClientId || settings.googleOAuthClientId || '';
+      return sendJson(res, 200, {
+        hasGeminiApiKey: hasGeminiApiKey(),
+        geminiModel: config.geminiModel,
+        googleOAuthClientId: effectiveClientId,
+        oauthClientIdFromEnv: Boolean(config.googleOAuthClientId),
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar configuração da curadoria.');
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/curation/oauth-verify') {
+    const token = getGoogleTokenHeader(req);
+    try {
+      const info = await getDriveUserInfo(token);
+      return sendJson(res, 200, info);
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao verificar conta Google.');
+    }
+  }
+
+  const curationAlbumMatch = pathname.match(
+    /^\/api\/curation\/album\/([a-zA-Z0-9_-]{10,})$/
+  );
+  if (curationAlbumMatch && method === 'GET') {
+    const folderId = curationAlbumMatch[1];
+    const accessToken = getGoogleTokenHeader(req);
+    try {
+      const [meta, rawSubs, photos] = await Promise.all([
+        getFolderMetadata(folderId, { accessToken }),
+        listRawSubfolders(folderId, { accessToken }),
+        listAllFolderPhotos(folderId, { accessToken, maxPhotos: 1500 }),
+      ]);
+
+      const hiddenFolderName = buildHiddenFolderName(meta.name);
+      const exactHidden = rawSubs.find(
+        (s) => s.name.trim().toLowerCase() === hiddenFolderName.toLowerCase()
+      );
+      const hiddenSub = exactHidden || rawSubs.find((s) => s.isHidden) || null;
+      const visibleSubfolders = rawSubs.filter((s) => !s.isHidden);
+
+      let hiddenPhotos = [];
+      if (hiddenSub) {
+        hiddenPhotos = await listAllFolderPhotos(hiddenSub.id, {
+          accessToken,
+          maxPhotos: 1500,
+        });
+      }
+
+      return sendJson(res, 200, {
+        folder: {
+          id: meta.id,
+          name: meta.name,
+        },
+        hiddenFolderName: hiddenSub ? hiddenSub.name : hiddenFolderName,
+        hiddenFolder: hiddenSub
+          ? {
+              id: hiddenSub.id,
+              name: hiddenSub.name,
+              count: hiddenPhotos.length,
+            }
+          : null,
+        subfolders: visibleSubfolders.map((s) => ({
+          id: s.id,
+          name: s.name,
+        })),
+        photos,
+        hiddenPhotos,
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar álbum para curadoria.');
+    }
+  }
+
+  const curationThumbMatch = pathname.match(
+    /^\/api\/curation\/thumb\/([a-zA-Z0-9_-]{10,})$/
+  );
+  if (curationThumbMatch && method === 'GET') {
+    const fileId = curationThumbMatch[1];
+    const accessToken = getGoogleTokenHeader(req);
+    const rawSz = Number.parseInt(url.searchParams.get('sz') || '320', 10);
+    const sz = Number.isFinite(rawSz)
+      ? Math.min(Math.max(rawSz, 120), 1600)
+      : 320;
+
+    const candidates = [
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${sz}`,
+      `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w${sz}`,
+    ];
+
+    try {
+      let imgRes = null;
+      for (const candidateUrl of candidates) {
+        const headers = { Accept: 'image/*' };
+        if (accessToken && candidateUrl.includes('drive.google.com')) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
+        const r = await fetch(candidateUrl, { redirect: 'follow', headers });
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if (r.ok && ct.startsWith('image/')) {
+          imgRes = r;
+          break;
+        }
+      }
+
+      if (!imgRes) {
+        return sendJson(res, 404, { error: 'Miniatura indisponível.' });
+      }
+
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      res.writeHead(200, {
+        'Content-Type': imgRes.headers.get('content-type') || 'image/jpeg',
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(buf);
+      return;
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao carregar miniatura da foto.');
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/curation/analyze-gemini') {
+    let body;
+    try {
+      body = await readJsonBody(req, MAX_CURATION_BODY_BYTES);
+    } catch (err) {
+      if (err?.message === 'PAYLOAD_TOO_LARGE') {
+        return sendJson(res, 413, {
+          error: 'Lote de fotos grande demais. Reduza o tamanho do lote.',
+        });
+      }
+      return sendJson(res, 400, { error: 'Corpo da requisição inválido.' });
+    }
+
+    const albumName = String(body.albumName || '').slice(0, 120);
+    const sensitivity = ['conservative', 'balanced', 'strict'].includes(
+      body.sensitivity
+    )
+      ? body.sensitivity
+      : 'conservative';
+    const photos = Array.isArray(body.photos) ? body.photos : [];
+
+    if (photos.length === 0) {
+      return sendJson(res, 400, { error: 'Nenhuma foto enviada para análise.' });
+    }
+
+    try {
+      const analysis = await analyzePhotosWithGemini({
+        albumName,
+        sensitivity,
+        photos,
+      });
+      return sendJson(res, 200, analysis);
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro na análise com Gemini IA.');
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/curation/move') {
+    const accessToken = getGoogleTokenHeader(req);
+    if (!accessToken) {
+      return sendJson(res, 401, {
+        error:
+          'Conecte sua conta do Google Drive no painel antes de mover fotos.',
+        code: 'GOOGLE_AUTH_EXPIRED',
+      });
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'Corpo da requisição inválido.' });
+    }
+
+    const albumFolderId = String(body.albumFolderId || '').trim();
+    const albumName = String(body.albumName || '').trim().slice(0, 120);
+    const direction = body.direction === 'restore' ? 'restore' : 'hide';
+    const rawFileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
+    const fileIds = rawFileIds
+      .map((id) => String(id || '').trim())
+      .filter((id) => /^[a-zA-Z0-9_-]{10,}$/.test(id))
+      .slice(0, 40);
+
+    if (!/^[a-zA-Z0-9_-]{10,}$/.test(albumFolderId)) {
+      return sendJson(res, 400, { error: 'ID da pasta do álbum inválido.' });
+    }
+    if (fileIds.length === 0) {
+      return sendJson(res, 400, {
+        error: 'Selecione pelo menos uma foto para mover.',
+      });
+    }
+
+    try {
+      if (direction === 'hide') {
+        let hiddenFolderId = String(body.hiddenFolderId || '').trim();
+        let hiddenFolder = null;
+
+        if (/^[a-zA-Z0-9_-]{10,}$/.test(hiddenFolderId)) {
+          hiddenFolder = {
+            id: hiddenFolderId,
+            name: buildHiddenFolderName(albumName),
+            created: false,
+          };
+        } else {
+          let resolvedName = albumName;
+          if (!resolvedName) {
+            const meta = await getFolderMetadata(albumFolderId, {
+              accessToken,
+            });
+            resolvedName = meta.name;
+          }
+          hiddenFolder = await findOrCreateHiddenFolder(
+            albumFolderId,
+            resolvedName,
+            accessToken
+          );
+          hiddenFolderId = hiddenFolder.id;
+        }
+
+        const result = await moveDriveFiles(fileIds, {
+          fromFolderId: albumFolderId,
+          toFolderId: hiddenFolderId,
+          accessToken,
+        });
+
+        return sendJson(res, 200, {
+          direction: 'hide',
+          hiddenFolder,
+          movedIds: result.movedIds,
+          failed: result.failed,
+        });
+      }
+
+      const hiddenFolderId = String(body.hiddenFolderId || '').trim();
+      if (!/^[a-zA-Z0-9_-]{10,}$/.test(hiddenFolderId)) {
+        return sendJson(res, 400, {
+          error: 'Pasta de ocultas não informada para restauração.',
+        });
+      }
+
+      const result = await moveDriveFiles(fileIds, {
+        fromFolderId: hiddenFolderId,
+        toFolderId: albumFolderId,
+        accessToken,
+      });
+
+      return sendJson(res, 200, {
+        direction: 'restore',
+        movedIds: result.movedIds,
+        failed: result.failed,
+      });
+    } catch (err) {
+      return handleKnownError(res, err, 'Erro ao mover fotos no Google Drive.');
     }
   }
 
@@ -1093,6 +1395,9 @@ export async function handleRequest(req, res) {
             getFolderMetadata(folderId),
             getFolderCoverId(folderId),
           ]);
+          if (isHiddenFolderName(meta?.name)) {
+            return sendNotFoundPage(res, `album/${folderId}`);
+          }
           if (meta?.name) pageTitle = `${meta.name} — ${siteName}`;
           if (coverId) ogImage = buildThumbUrl(coverId, 1200);
         } catch {
