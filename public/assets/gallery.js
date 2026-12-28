@@ -28,6 +28,8 @@
     nextPageToken: '',
     currentApiUrl: '',
     loadingMore: false,
+    loadNextPage: null,
+    infiniteCleanup: null,
     carouselTimer: null,
     carouselPaused: false,
   };
@@ -695,6 +697,11 @@
 
   async function loadAlbum(apiEndpoint) {
     clearInterval(state.carouselTimer);
+    if (typeof state.infiniteCleanup === 'function') {
+      state.infiniteCleanup();
+      state.infiniteCleanup = null;
+    }
+    state.loadNextPage = null;
     state.photos = [];
     state.videos = [];
     state.lightboxItems = [];
@@ -935,49 +942,120 @@
           if (state.nextPageToken) {
             const wrap = document.createElement('div');
             wrap.className = 'load-more-wrap';
-            const moreBtn = document.createElement('button');
-            moreBtn.type = 'button';
-            moreBtn.className = 'btn btn-outline';
-            moreBtn.textContent = 'Carregar mais fotos';
 
-            moreBtn.addEventListener('click', async () => {
+            const statusEl = document.createElement('div');
+            statusEl.className = 'infinite-status';
+            statusEl.innerHTML =
+              '<span class="infinite-spinner" aria-hidden="true"></span><span>Carregando mais fotos...</span>';
+
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'btn btn-outline hidden';
+            retryBtn.textContent = 'Tentar carregar mais fotos';
+
+            wrap.append(statusEl, retryBtn);
+            photosPanel.append(wrap);
+
+            let observer = null;
+
+            const cleanupInfinite = () => {
+              if (observer) {
+                observer.disconnect();
+                observer = null;
+              }
+              window.removeEventListener('scroll', onScrollCheck);
+              window.removeEventListener('resize', onScrollCheck);
+            };
+            state.infiniteCleanup = cleanupInfinite;
+
+            const isNearBottom = () => {
+              if (photosPanel.classList.contains('hidden')) return false;
+              const rect = wrap.getBoundingClientRect();
+              return rect.top <= window.innerHeight + 950;
+            };
+
+            const loadNextPhotosPage = async () => {
               if (state.loadingMore || !state.nextPageToken) return;
               state.loadingMore = true;
-              moreBtn.disabled = true;
-              moreBtn.textContent = 'Carregando...';
+              retryBtn.classList.add('hidden');
+              statusEl.classList.remove('hidden');
+
               try {
                 const nextRes = await fetch(
                   `${state.currentApiUrl}?pageToken=${encodeURIComponent(state.nextPageToken)}`
                 );
                 const nextData = await nextRes.json();
-                if (nextRes.ok && Array.isArray(nextData.photos)) {
-                  appendPhotosToGrid(grid, nextData.photos);
-                  state.nextPageToken = nextData.nextPageToken || '';
-                  const total = state.photos.length;
-                  photoCountPill.textContent = state.nextPageToken
-                    ? `${total}+ fotos`
-                    : `${total} fotos`;
-                  photosTabCount.textContent = state.nextPageToken
-                    ? `${total}+`
-                    : String(total);
-                  if (!state.nextPageToken) {
-                    wrap.remove();
-                  } else {
-                    moreBtn.disabled = false;
-                    moreBtn.textContent = 'Carregar mais fotos';
-                  }
+                if (!nextRes.ok || !Array.isArray(nextData.photos)) {
+                  throw new Error('Falha ao buscar mais fotos.');
+                }
+
+                appendPhotosToGrid(grid, nextData.photos);
+                state.nextPageToken = nextData.nextPageToken || '';
+                const total = state.photos.length;
+                photoCountPill.textContent = state.nextPageToken
+                  ? `${total}+ fotos`
+                  : `${total} fotos`;
+                photosTabCount.textContent = state.nextPageToken
+                  ? `${total}+`
+                  : String(total);
+
+                // Atualiza o contador do Lightbox se estiver aberto vendo fotos
+                if (
+                  !lightbox.classList.contains('hidden') &&
+                  state.lightboxItems === state.photos &&
+                  state.lightboxIndex >= 0
+                ) {
+                  lbCounter.textContent = `${state.lightboxIndex + 1} / ${state.photos.length}`;
+                }
+
+                if (!state.nextPageToken) {
+                  cleanupInfinite();
+                  state.loadNextPage = null;
+                  wrap.remove();
+                } else {
+                  // Se o sentinela continuar próximo/visível (telas grandes ou scroll rápido), continua carregando
+                  requestAnimationFrame(() => {
+                    if (isNearBottom()) loadNextPhotosPage();
+                  });
                 }
               } catch {
-                showToast('Erro ao carregar mais fotos.');
-                moreBtn.disabled = false;
-                moreBtn.textContent = 'Carregar mais fotos';
+                statusEl.classList.add('hidden');
+                retryBtn.classList.remove('hidden');
+                showToast('Não foi possível carregar mais fotos. Tente novamente.');
               } finally {
                 state.loadingMore = false;
               }
+            };
+
+            state.loadNextPage = loadNextPhotosPage;
+
+            function onScrollCheck() {
+              if (!state.loadingMore && state.nextPageToken && isNearBottom()) {
+                loadNextPhotosPage();
+              }
+            }
+
+            retryBtn.addEventListener('click', () => {
+              loadNextPhotosPage();
             });
 
-            wrap.append(moreBtn);
-            photosPanel.append(wrap);
+            if (typeof IntersectionObserver !== 'undefined') {
+              observer = new IntersectionObserver(
+                (entries) => {
+                  if (entries.some((e) => e.isIntersecting)) {
+                    onScrollCheck();
+                  }
+                },
+                { rootMargin: '950px 0px' }
+              );
+              observer.observe(wrap);
+            }
+
+            window.addEventListener('scroll', onScrollCheck, { passive: true });
+            window.addEventListener('resize', onScrollCheck, { passive: true });
+
+            // Caso a tela já mostre o final da primeira página logo ao abrir
+            requestAnimationFrame(() => onScrollCheck());
           }
         } else {
           const emptyP = document.createElement('div');
@@ -1066,6 +1144,15 @@
     const isVideo = item.type === 'video';
 
     lbCounter.textContent = `${wrapped + 1} / ${items.length}`;
+    if (
+      !isVideo &&
+      items === state.photos &&
+      state.nextPageToken &&
+      typeof state.loadNextPage === 'function' &&
+      wrapped >= items.length - 6
+    ) {
+      state.loadNextPage();
+    }
     lbFilename.textContent = item.name;
     lbDownload.href = item.downloadUrl;
     lbDownload.setAttribute('download', item.name);
