@@ -2173,7 +2173,7 @@
         albumSelect.value = folderId;
       }
       state.selectedRootFolderId = folderId;
-      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.switchAdminTab?.('curadoria');
       loadAlbum(folderId, { keepSubfolderMenu: false });
     },
   };

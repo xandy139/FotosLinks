@@ -41,7 +41,7 @@
   <!-- Painel Principal -->
   <div id="app-view" class="app-shell hidden">
     <header class="topbar">
-      <div class="container topbar-inner">
+      <div id="topbar-inner" class="container topbar-inner">
         <div class="brand">
           <div class="brand-icon brand-icon-paroquia" aria-hidden="true">
             <svg class="paroquia paroquia-admin" xmlns="http://www.w3.org/2000/svg" viewBox="2400 3400 20200 14500">
@@ -61,14 +61,37 @@
           <button id="logout-btn" type="button" class="btn btn-ghost btn-sm">Sair</button>
         </div>
       </div>
+
+      <nav class="admin-nav-bar" aria-label="Navegação do painel">
+        <div id="admin-nav-inner" class="container admin-nav-inner">
+          <button type="button" class="admin-nav-tab is-active" data-admin-tab="galeria">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>
+            </svg>
+            <span>Galeria &amp; Links</span>
+          </button>
+          <button type="button" class="admin-nav-tab" data-admin-tab="curadoria">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+            </svg>
+            <span>Curadoria de Fotos</span>
+          </button>
+          <button type="button" class="admin-nav-tab" data-admin-tab="video">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/>
+            </svg>
+            <span>Estúdio de Vídeo &amp; Reels</span>
+          </button>
+        </div>
+      </nav>
     </header>
 
-    <main class="container main-grid">
+    <main id="admin-main" class="container main-grid" data-active-tab="galeria">
       <p id="storage-warning" class="alert alert-warning hidden" role="alert"></p>
       <p id="apikey-warning" class="alert alert-info hidden" role="alert"></p>
 
       <!-- Configurações da Galeria (Pasta Raiz da Pascom) -->
-      <section class="card">
+      <section class="card" data-admin-panel="galeria">
         <div class="card-header">
           <h2>Pasta principal da Pascom (Galeria Automática)</h2>
           <p>Informe o link da pasta compartilhada da Pascom no Google Drive. Cada subpasta criada lá dentro aparece automaticamente como um álbum na página inicial.</p>
@@ -108,7 +131,7 @@
       </section>
 
       <!-- Carrossel em Destaque (Página Inicial) -->
-      <section id="carousel-card" class="card hidden">
+      <section id="carousel-card" class="card hidden" data-admin-panel="galeria">
         <div class="card-header">
           <h2>Carrossel em destaque (Página inicial)</h2>
           <p>Escolha entre a seleção automática inteligente (melhores fotos de momentos diferentes do evento) ou marque manualmente as fotos que quer destacar.</p>
@@ -166,7 +189,7 @@
       </section>
 
       <!-- Subpastas detectadas na Pasta Raiz -->
-      <section id="subfolders-card" class="card hidden">
+      <section id="subfolders-card" class="card hidden" data-admin-panel="galeria">
         <div class="list-header">
           <div>
             <h2>Eventos encontrados na pasta da Pascom <span id="subfolders-count" class="count-badge">0</span></h2>
@@ -179,7 +202,7 @@
       </section>
 
       <!-- Curadoria Inteligente de Fotos -->
-      <section id="curation-card" class="card curation-card hidden">
+      <section id="curation-card" class="card curation-card hidden" data-admin-panel="curadoria">
         <div class="curation-header">
           <div>
             <div class="curation-title-row">
@@ -411,7 +434,7 @@
       </section>
 
       <!-- Estúdio de Vídeo / Reels da Pascom -->
-      <section id="video-studio-card" class="card video-studio-card hidden">
+      <section id="video-studio-card" class="card video-studio-card hidden" data-admin-panel="video">
         <div class="curation-header">
           <div>
             <div class="curation-title-row">
@@ -703,7 +726,7 @@
       </section>
 
       <!-- Formulário de link personalizado -->
-      <section class="card" id="create-link-section">
+      <section class="card" id="create-link-section" data-admin-panel="galeria">
         <div class="card-header">
           <h2>Novo link personalizado</h2>
           <p>Crie um endereço curto (ex: <code>/padroeira</code>) para qualquer pasta do Google Drive ou personalize o link de um evento.</p>
@@ -786,7 +809,7 @@
       </section>
 
       <!-- Lista de links personalizados -->
-      <section class="card">
+      <section class="card" data-admin-panel="galeria">
         <div class="list-header">
           <div>
             <h2>

@@ -2241,3 +2241,133 @@ select:focus {
     grid-column: 1 / -1;
   }
 }
+
+/* ==================== NAVEGAÇÃO EM ABAS E MODO TELA CHEIA ==================== */
+.admin-nav-bar {
+  background: #ffffff;
+  border-top: 1px solid var(--border);
+}
+
+.admin-nav-inner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.admin-nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.admin-nav-tab:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.admin-nav-tab.is-active {
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+  border-color: #bfdbfe;
+}
+
+/* Oculta seções que não pertencem à aba ativa */
+#admin-main[data-active-tab='galeria'] > [data-admin-panel]:not([data-admin-panel='galeria']),
+#admin-main[data-active-tab='curadoria'] > [data-admin-panel]:not([data-admin-panel='curadoria']),
+#admin-main[data-active-tab='video'] > [data-admin-panel]:not([data-admin-panel='video']) {
+  display: none !important;
+}
+
+/* Modo tela cheia para Curadoria e Estúdio de Vídeo */
+.container.is-fullwidth {
+  max-width: 100%;
+  padding-left: 28px;
+  padding-right: 28px;
+}
+
+#admin-main.is-fullwidth {
+  padding-top: 20px;
+  padding-bottom: 36px;
+}
+
+/* Curadoria em tela cheia: grade ampla sem scroll interno apertado */
+#admin-main.is-fullwidth .curation-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  max-height: none;
+  overflow-y: visible;
+  gap: 14px;
+}
+
+#admin-main.is-fullwidth .curation-groups-view {
+  max-height: none;
+  overflow-y: visible;
+}
+
+#admin-main.is-fullwidth .sequence-group-strip {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+/* Estúdio de Vídeo em tela cheia: workspace espaçoso estilo editor profissional */
+#admin-main.is-fullwidth .vs-workspace {
+  grid-template-columns: minmax(0, 1.35fr) minmax(380px, 1fr);
+  gap: 24px;
+}
+
+#admin-main.is-fullwidth .vs-library-grid {
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  max-height: 68vh;
+}
+
+#admin-main.is-fullwidth .vs-stage-wrap {
+  min-height: 400px;
+}
+
+#admin-main.is-fullwidth .vs-canvas.ratio-9-16 {
+  height: 440px;
+}
+
+#admin-main.is-fullwidth .vs-canvas.ratio-4-5 {
+  height: 410px;
+}
+
+#admin-main.is-fullwidth .vs-canvas.ratio-16-9 {
+  max-height: 360px;
+}
+
+#admin-main.is-fullwidth .vs-preview-pane {
+  position: sticky;
+  top: 126px;
+}
+
+#admin-main.is-fullwidth .vs-clip-name {
+  max-width: 420px;
+}
+
+@media (max-width: 960px) {
+  .container.is-fullwidth {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  #admin-main.is-fullwidth .vs-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  #admin-main.is-fullwidth .vs-preview-pane {
+    position: static;
+  }
+}

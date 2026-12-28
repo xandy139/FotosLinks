@@ -2076,7 +2076,7 @@
         albumSelect.value = folderId;
       }
       state.selectedRootFolderId = folderId;
-      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.switchAdminTab?.('video');
       loadAlbum(folderId, { keepSubfolderMenu: false });
     },
   };

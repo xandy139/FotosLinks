@@ -34,6 +34,9 @@
   const loginSubmit = document.getElementById('login-submit');
 
   const adminBrandTitle = document.getElementById('admin-brand-title');
+  const topbarInner = document.getElementById('topbar-inner');
+  const adminNavInner = document.getElementById('admin-nav-inner');
+  const adminMain = document.getElementById('admin-main');
   const currentUserEl = document.getElementById('current-user');
   const storagePill = document.getElementById('storage-pill');
   const storageWarning = document.getElementById('storage-warning');
@@ -261,6 +264,50 @@
     currentUserEl.textContent = `Olá, ${state.user}`;
     updateStatusBanners();
     updateCreatePreview();
+    const hashTab = String(window.location.hash || '').replace(/^#/, '');
+    switchAdminTab(
+      ['galeria', 'curadoria', 'video'].includes(hashTab) ? hashTab : 'galeria',
+      { updateHash: false }
+    );
+  }
+
+  function switchAdminTab(tabName, { updateHash = true } = {}) {
+    const valid = ['galeria', 'curadoria', 'video'].includes(tabName)
+      ? tabName
+      : 'galeria';
+    const isFull = valid === 'curadoria' || valid === 'video';
+
+    if (adminMain) {
+      adminMain.dataset.activeTab = valid;
+      adminMain.classList.toggle('is-fullwidth', isFull);
+    }
+    if (topbarInner) topbarInner.classList.toggle('is-fullwidth', isFull);
+    if (adminNavInner) adminNavInner.classList.toggle('is-fullwidth', isFull);
+
+    if (adminNavInner) {
+      for (const btn of adminNavInner.querySelectorAll('.admin-nav-tab')) {
+        btn.classList.toggle('is-active', btn.dataset.adminTab === valid);
+      }
+    }
+
+    if (updateHash && window.location.hash !== `#${valid}`) {
+      try {
+        history.replaceState(null, '', `#${valid}`);
+      } catch {
+        window.location.hash = valid;
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  window.switchAdminTab = switchAdminTab;
+
+  if (adminNavInner) {
+    adminNavInner.addEventListener('click', (e) => {
+      const btn = e.target.closest('.admin-nav-tab');
+      if (!btn) return;
+      switchAdminTab(btn.dataset.adminTab);
+    });
   }
 
   async function copyToClipboard(text, buttonEl) {
